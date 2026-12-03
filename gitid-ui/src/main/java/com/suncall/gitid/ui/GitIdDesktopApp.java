@@ -5,6 +5,7 @@ import com.suncall.gitid.core.model.EnvironmentSummary;
 import com.suncall.gitid.core.model.UserPreferences;
 import com.suncall.gitid.core.storage.AlreadyRunningException;
 import com.suncall.gitid.core.storage.AppPaths;
+import com.suncall.gitid.core.update.SemVer;
 import com.suncall.gitid.core.update.UpdateCheckResult;
 import com.suncall.gitid.ui.component.AppFonts;
 import com.suncall.gitid.ui.component.AsyncRunner;
@@ -22,6 +23,7 @@ import com.suncall.gitid.ui.view.ProjectsView;
 import com.suncall.gitid.ui.view.SettingsAndMaintenanceView;
 import com.suncall.gitid.ui.view.SnapshotsView;
 import com.suncall.gitid.ui.view.UpdateModalHelper;
+import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.KeyValue;
 import javafx.animation.Timeline;
@@ -65,6 +67,9 @@ import java.util.Objects;
  */
 public final class GitIdDesktopApp extends Application {
 
+    private static final double SIDEBAR_EXPANDED_WIDTH = 228;
+    private static final double SIDEBAR_COLLAPSED_WIDTH = 64;
+
     private GitIdCoreService coreService;
     private UserPreferences currentPrefs;
     private AsyncRunner asyncRunner;
@@ -76,20 +81,32 @@ public final class GitIdDesktopApp extends Application {
     private final Region navLiquidPill = new Region();
     private final Map<String, Button> navButtons = new LinkedHashMap<>();
     private final List<Node> collapsibleLabels = new ArrayList<>();
+    private final List<HBox> navItemRows = new ArrayList<>();
     private final List<Node> groupHeaders = new ArrayList<>();
     private final Map<String, Node> views = new LinkedHashMap<>();
 
     private VBox sidebar;
     private VBox envTextWrap;
+    private StackPane envDotSlot;
+    private HBox envCardInner;
     private Label sidebarEnvMain;
     private Label sidebarEnvSub;
+    private Label sidebarVersionPrefix;
+    private Label sidebarVersionNumber;
+    private Label sidebarVersionHint;
+    private Region sidebarVersionSpacer;
+    private HBox sidebarVersionRow;
+    private Button sidebarVersionBtn;
     private Label topSnapBadgeText;
     private Label topEnvSubText;
     private boolean sidebarCollapsed = false;
     private boolean beginnerMode = true;
+    private boolean showingWhatsNewDialog = false;
     private String currentRoute = "overview";
     private String currentEffectiveTheme = "suncall";
     private Timeline navPillAnim;
+    private Timeline sidebarAnim;
+    private boolean navPillInitialized = false;
     private ImageView brandIconView;
     private Stage primaryStage;
 
@@ -149,13 +166,28 @@ public final class GitIdDesktopApp extends Application {
 
         navigateTo("overview");
         refreshGlobalCounters();
-        triggerStartupUpdateCheck();
 
-        stage.setTitle("GitID Desktop v" + coreService.currentAppVersion());
+        String curVer = coreService.currentAppVersion();
+        String lastSeen = currentPrefs.lastSeenVersion();
+        boolean shouldShowWhatsNew = lastSeen == null || lastSeen.isBlank()
+                || !SemVer.parse(lastSeen).formatted().equals(curVer);
+        this.showingWhatsNewDialog = shouldShowWhatsNew;
+
+        stage.setTitle("GitID Desktop v" + curVer);
         stage.setMinWidth(980);
         stage.setMinHeight(640);
         stage.setScene(scene);
         stage.show();
+
+        if (shouldShowWhatsNew) {
+            Platform.runLater(() -> UpdateModalHelper.showWhatsNewDialog(
+                    coreService,
+                    overlayHost,
+                    lastSeen,
+                    nextPrefs -> this.currentPrefs = nextPrefs,
+                    this::triggerManualUpdateCheckFromAnywhere));
+        }
+        triggerStartupUpdateCheck();
     }
 
     @Override
@@ -352,31 +384,39 @@ public final class GitIdDesktopApp extends Application {
 
         VBox navList = new VBox(4);
         navList.getChildren().add(buildNavGroup("核心工作台"));
-        navList.getChildren().add(makeNavItem("overview", "总览", "v1", UiIcons.overview()));
-        navList.getChildren().add(makeNavItem("accounts", "账号与钥匙", "v1", UiIcons.accounts()));
-        navList.getChildren().add(makeNavItem("bindings", "项目与保护锁", "v1", UiIcons.folderLock()));
+        navList.getChildren().add(makeNavItem("overview", "总览", UiIcons.overview()));
+        navList.getChildren().add(makeNavItem("accounts", "账号与钥匙", UiIcons.accounts()));
+        navList.getChildren().add(makeNavItem("bindings", "项目与保护锁", UiIcons.folderLock()));
 
         navList.getChildren().add(buildNavGroup("开源分发与收件箱"));
-        navList.getChildren().add(makeNavItem("sync", "多平台与 PR", "v1.1", UiIcons.sync()));
+        navList.getChildren().add(makeNavItem("sync", "多平台与 PR", UiIcons.sync()));
 
         navList.getChildren().add(buildNavGroup("安全与系统"));
-        navList.getChildren().add(makeNavItem("audit", "撤销与快照", "v1", UiIcons.history()));
-        navList.getChildren().add(makeNavItem("guide", "使用手册", "v1", UiIcons.bookOpen()));
-        navList.getChildren().add(makeNavItem("settings", "系统设置", "v1", UiIcons.settings()));
+        navList.getChildren().add(makeNavItem("audit", "撤销与快照", UiIcons.history()));
+        navList.getChildren().add(makeNavItem("guide", "使用手册", UiIcons.bookOpen()));
+        navList.getChildren().add(makeNavItem("settings", "系统设置", UiIcons.settings()));
 
         StackPane navContainer = new StackPane(navLiquidPill, navList);
         navContainer.setAlignment(Pos.TOP_LEFT);
+        navList.widthProperty().addListener((o, ov, nv) -> syncNavPillBounds());
+        navList.heightProperty().addListener((o, ov, nv) -> syncNavPillBounds());
+        navContainer.sceneProperty().addListener((o, ov, nv) -> {
+            if (nv != null) {
+                Platform.runLater(this::syncNavPillBounds);
+            }
+        });
 
         ScrollPane navScroll = new ScrollPane(navContainer);
         navScroll.setFitToWidth(true);
-        navScroll.setPadding(new Insets(12));
+        navScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        navScroll.setPadding(new Insets(10));
         VBox.setVgrow(navScroll, Priority.ALWAYS);
 
         // Bottom local environment card
         Circle envDot = new Circle(5, Color.web("#22C55E"));
-        StackPane dotSlot = new StackPane(envDot);
-        dotSlot.setMinWidth(44);
-        dotSlot.setPrefWidth(44);
+        this.envDotSlot = new StackPane(envDot);
+        envDotSlot.setMinWidth(44);
+        envDotSlot.setPrefWidth(44);
 
         sidebarEnvMain = new Label("本机环境就绪");
         sidebarEnvMain.getStyleClass().add("card-title");
@@ -388,7 +428,7 @@ public final class GitIdDesktopApp extends Application {
         envTextWrap.setMinWidth(0);
         HBox.setHgrow(envTextWrap, Priority.ALWAYS);
 
-        HBox envCardInner = new HBox(0, dotSlot, envTextWrap);
+        this.envCardInner = new HBox(0, envDotSlot, envTextWrap);
         envCardInner.setAlignment(Pos.CENTER_LEFT);
         Button envCardBtn = new Button();
         envCardBtn.setGraphic(envCardInner);
@@ -400,13 +440,38 @@ public final class GitIdDesktopApp extends Application {
         envCardBtn.setOnAction(e -> openEnvModal());
         MotionEffects.attachCardHover(envCardBtn, () -> currentPrefs.reduceMotion());
 
-        VBox envFooter = new VBox(envCardBtn);
-        envFooter.setPadding(new Insets(12));
+        sidebarVersionPrefix = new Label("当前版本");
+        sidebarVersionPrefix.getStyleClass().add("muted-text");
+        sidebarVersionNumber = new Label("v" + coreService.currentAppVersion());
+        sidebarVersionNumber.getStyleClass().add("muted-text");
+        sidebarVersionNumber.setMinWidth(Region.USE_PREF_SIZE);
+        if (AppFonts.isAsciiOnly(sidebarVersionNumber.getText())) {
+            sidebarVersionNumber.getStyleClass().add("mono-text");
+        }
+        sidebarVersionSpacer = new Region();
+        HBox.setHgrow(sidebarVersionSpacer, Priority.ALWAYS);
+        sidebarVersionHint = new Label("更新日志");
+        sidebarVersionHint.getStyleClass().add("accent-text");
+
+        sidebarVersionRow = new HBox(6, sidebarVersionPrefix, sidebarVersionNumber, sidebarVersionSpacer, sidebarVersionHint);
+        sidebarVersionRow.setAlignment(Pos.CENTER_LEFT);
+
+        this.sidebarVersionBtn = new Button();
+        sidebarVersionBtn.setGraphic(sidebarVersionRow);
+        sidebarVersionBtn.getStyleClass().addAll("nav-item", "sidebar-version-btn");
+        sidebarVersionBtn.setMaxWidth(Double.MAX_VALUE);
+        sidebarVersionBtn.setOnAction(e -> UpdateModalHelper.showChangelogDialog(
+                coreService, overlayHost, this::triggerManualUpdateCheckFromAnywhere));
+        Tooltip.install(sidebarVersionBtn, new Tooltip("当前版本 v" + coreService.currentAppVersion() + " · 点击查看更新日志"));
+        MotionEffects.attachButtonPress(sidebarVersionBtn, () -> currentPrefs.reduceMotion());
+
+        VBox envFooter = new VBox(8, envCardBtn, sidebarVersionBtn);
+        envFooter.setPadding(new Insets(10, 10, 10, 10));
         envFooter.setStyle("-fx-border-color: -app-border transparent transparent transparent; -fx-border-width: 1;");
 
         sidebar = new VBox(navScroll, envFooter);
         sidebar.getStyleClass().add("sidebar");
-        double initialW = sidebarCollapsed ? 72 : 228;
+        double initialW = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH;
         sidebar.setPrefWidth(initialW);
         sidebar.setMinWidth(initialW);
         sidebar.setMaxWidth(initialW);
@@ -428,7 +493,7 @@ public final class GitIdDesktopApp extends Application {
         return wrap;
     }
 
-    private Button makeNavItem(String route, String title, String badgeText, Node icon) {
+    private Button makeNavItem(String route, String title, Node icon) {
         StackPane iconSlot = new StackPane(icon);
         iconSlot.setPrefSize(44, 36);
         iconSlot.setMinSize(44, 36);
@@ -438,20 +503,29 @@ public final class GitIdDesktopApp extends Application {
         Region sp = new Region();
         HBox.setHgrow(sp, Priority.ALWAYS);
 
-        Label badge = new Label(badgeText);
-        badge.getStyleClass().add("v1.1".equals(badgeText) ? "badge-soft" : "badge-muted");
-
         collapsibleLabels.add(nameLbl);
-        collapsibleLabels.add(badge);
+        collapsibleLabels.add(sp);
 
-        HBox row = new HBox(0, iconSlot, nameLbl, sp, badge);
+        HBox row = new HBox(0, iconSlot, nameLbl, sp);
         row.setAlignment(Pos.CENTER_LEFT);
+        row.setMaxWidth(Double.MAX_VALUE);
+        navItemRows.add(row);
 
         Button btn = new Button();
         btn.setGraphic(row);
         btn.getStyleClass().add("nav-item");
         btn.setMaxWidth(Double.MAX_VALUE);
         btn.setOnAction(e -> navigateTo(route));
+        btn.widthProperty().addListener((o, ov, nv) -> {
+            if (route.equals(currentRoute)) {
+                syncNavPillBounds();
+            }
+        });
+        btn.layoutYProperty().addListener((o, ov, nv) -> {
+            if (route.equals(currentRoute)) {
+                syncNavPillBounds();
+            }
+        });
         MotionEffects.attachButtonPress(btn, () -> currentPrefs.reduceMotion());
         navButtons.put(route, btn);
         return btn;
@@ -465,17 +539,33 @@ public final class GitIdDesktopApp extends Application {
     private void toggleSidebar() {
         this.sidebarCollapsed = !sidebarCollapsed;
         applySidebarCollapsedVisuals();
-        double targetW = sidebarCollapsed ? 72 : 228;
+        if (sidebarAnim != null) {
+            sidebarAnim.stop();
+        }
+        double targetW = sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH;
         if (currentPrefs.reduceMotion()) {
+            if (guideView != null) {
+                guideView.setLayoutFrozen(false);
+            }
             sidebar.setPrefWidth(targetW);
             sidebar.setMinWidth(targetW);
             sidebar.setMaxWidth(targetW);
+            Platform.runLater(this::syncNavPillBounds);
         } else {
-            Timeline tl = new Timeline(new KeyFrame(Duration.millis(280),
+            if (guideView != null) {
+                guideView.setLayoutFrozen(true);
+            }
+            sidebarAnim = new Timeline(new KeyFrame(Duration.millis(280),
                     new KeyValue(sidebar.prefWidthProperty(), targetW, MotionEffects.SPRING),
                     new KeyValue(sidebar.minWidthProperty(), targetW, MotionEffects.SPRING),
                     new KeyValue(sidebar.maxWidthProperty(), targetW, MotionEffects.SPRING)));
-            tl.play();
+            sidebarAnim.setOnFinished(e -> {
+                if (guideView != null) {
+                    guideView.setLayoutFrozen(false);
+                }
+                Platform.runLater(this::syncNavPillBounds);
+            });
+            sidebarAnim.play();
         }
         try {
             currentPrefs = coreService.updatePreferences(currentPrefs.withSidebarCollapsed(sidebarCollapsed));
@@ -488,9 +578,42 @@ public final class GitIdDesktopApp extends Application {
             n.setVisible(!sidebarCollapsed);
             n.setManaged(!sidebarCollapsed);
         }
+        for (HBox row : navItemRows) {
+            row.setAlignment(sidebarCollapsed ? Pos.CENTER : Pos.CENTER_LEFT);
+        }
+        for (Button btn : navButtons.values()) {
+            btn.getStyleClass().remove("nav-item-collapsed");
+            if (sidebarCollapsed) {
+                btn.getStyleClass().add("nav-item-collapsed");
+            }
+        }
         if (envTextWrap != null) {
             envTextWrap.setVisible(!sidebarCollapsed);
             envTextWrap.setManaged(!sidebarCollapsed);
+        }
+        if (envCardInner != null) {
+            envCardInner.setAlignment(sidebarCollapsed ? Pos.CENTER : Pos.CENTER_LEFT);
+        }
+        if (envDotSlot != null) {
+            envDotSlot.setPrefWidth(44);
+            envDotSlot.setMinWidth(44);
+        }
+        if (sidebarVersionBtn != null) {
+            sidebarVersionBtn.getStyleClass().remove("sidebar-version-btn-collapsed");
+            if (sidebarCollapsed) {
+                sidebarVersionBtn.getStyleClass().add("sidebar-version-btn-collapsed");
+            }
+        }
+        if (sidebarVersionPrefix != null) {
+            sidebarVersionPrefix.setVisible(!sidebarCollapsed);
+            sidebarVersionPrefix.setManaged(!sidebarCollapsed);
+            sidebarVersionHint.setVisible(!sidebarCollapsed);
+            sidebarVersionHint.setManaged(!sidebarCollapsed);
+            sidebarVersionSpacer.setVisible(!sidebarCollapsed);
+            sidebarVersionSpacer.setManaged(!sidebarCollapsed);
+            sidebarVersionRow.setSpacing(sidebarCollapsed ? 0 : 6);
+            sidebarVersionRow.setAlignment(sidebarCollapsed ? Pos.CENTER : Pos.CENTER_LEFT);
+            sidebarVersionNumber.setStyle(sidebarCollapsed ? "-fx-font-size: 10.5px;" : "");
         }
         for (Node g : groupHeaders) {
             if (g instanceof StackPane sp && sp.getChildren().size() >= 2) {
@@ -498,7 +621,7 @@ public final class GitIdDesktopApp extends Application {
                 sp.getChildren().get(1).setVisible(sidebarCollapsed);
             }
         }
-        Platform.runLater(() -> moveNavPill(currentRoute, false));
+        Platform.runLater(this::syncNavPillBounds);
     }
 
     private void navigateTo(String route) {
@@ -522,6 +645,19 @@ public final class GitIdDesktopApp extends Application {
         }
     }
 
+    private void syncNavPillBounds() {
+        Button target = navButtons.get(currentRoute);
+        if (target == null || target.getWidth() <= 0 || target.getHeight() <= 0) {
+            return;
+        }
+        if (navPillAnim != null && navPillAnim.getStatus() == Animation.Status.RUNNING) {
+            navLiquidPill.resize(target.getWidth(), target.getHeight());
+            return;
+        }
+        navLiquidPill.resizeRelocate(target.getLayoutX(), target.getLayoutY(), target.getWidth(), target.getHeight());
+        navPillInitialized = true;
+    }
+
     private void moveNavPill(String route, boolean animate) {
         Button target = navButtons.get(route);
         if (target == null || target.getWidth() <= 0 || target.getHeight() <= 0) {
@@ -530,16 +666,19 @@ public final class GitIdDesktopApp extends Application {
         if (navPillAnim != null) {
             navPillAnim.stop();
         }
+        double x = target.getLayoutX();
         double y = target.getLayoutY();
         double w = target.getWidth();
         double h = target.getHeight();
-        navLiquidPill.resizeRelocate(0, navLiquidPill.getLayoutY(), w, h);
-        if (!animate || currentPrefs.reduceMotion()) {
-            navLiquidPill.setLayoutY(y);
+        if (!navPillInitialized || !animate || currentPrefs.reduceMotion()) {
+            navLiquidPill.resizeRelocate(x, y, w, h);
+            navPillInitialized = true;
             return;
         }
+        navLiquidPill.resizeRelocate(x, navLiquidPill.getLayoutY(), w, h);
         navPillAnim = new Timeline(new KeyFrame(Duration.millis(260),
                 new KeyValue(navLiquidPill.layoutYProperty(), y, MotionEffects.SPRING)));
+        navPillAnim.setOnFinished(e -> syncNavPillBounds());
         navPillAnim.play();
     }
 
@@ -592,7 +731,7 @@ public final class GitIdDesktopApp extends Application {
                 settingsView.renderUpdateCheckResult(res);
             }
             if (res.status() == UpdateCheckResult.UpdateStatus.FORCE_UPDATE
-                    || res.status() == UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE) {
+                    || (!showingWhatsNewDialog && res.status() == UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE)) {
                 UpdateModalHelper.showUpdateDialog(
                         coreService,
                         asyncRunner,
@@ -601,6 +740,28 @@ public final class GitIdDesktopApp extends Application {
                         nextPrefs -> this.currentPrefs = nextPrefs,
                         url -> getHostServices().showDocument(url),
                         Platform::exit);
+            }
+        });
+    }
+
+    private void triggerManualUpdateCheckFromAnywhere() {
+        asyncRunner.run("正在连接远程仓库检查新版本...", () -> coreService.checkForUpdates(true), res -> {
+            if (settingsView != null) {
+                settingsView.renderUpdateCheckResult(res);
+            }
+            if (res.status() == UpdateCheckResult.UpdateStatus.FORCE_UPDATE
+                    || res.status() == UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE
+                    || res.status() == UpdateCheckResult.UpdateStatus.SKIPPED_VERSION) {
+                UpdateModalHelper.showUpdateDialog(
+                        coreService,
+                        asyncRunner,
+                        overlayHost,
+                        res,
+                        nextPrefs -> this.currentPrefs = nextPrefs,
+                        url -> getHostServices().showDocument(url),
+                        Platform::exit);
+            } else {
+                overlayHost.showInfo("版本检查结果（当前 v" + res.currentVersion() + "）", res.message());
             }
         });
     }
@@ -686,6 +847,10 @@ public final class GitIdDesktopApp extends Application {
             overlayHost.closeModal();
             navigateTo("settings");
         });
+        addCmdItem(list, "版本更新日志 & 检查新版本", () -> {
+            overlayHost.closeModal();
+            UpdateModalHelper.showChangelogDialog(coreService, overlayHost, this::triggerManualUpdateCheckFromAnywhere);
+        });
 
         cmdInput.inputControl().textProperty().addListener((obs, o, q) -> {
             String needle = q == null ? "" : q.trim().toLowerCase();
@@ -742,12 +907,20 @@ public final class GitIdDesktopApp extends Application {
         siteBtn.setOnAction(e -> getHostServices().showDocument(BrandAssets.WEBSITE_URL));
         MotionEffects.attachButtonPress(siteBtn, () -> currentPrefs.reduceMotion());
 
+        Button changelogBtn = new Button("版本更新日志");
+        changelogBtn.getStyleClass().add("btn-card");
+        changelogBtn.setOnAction(e -> {
+            overlayHost.closeModal();
+            UpdateModalHelper.showChangelogDialog(coreService, overlayHost, this::triggerManualUpdateCheckFromAnywhere);
+        });
+        MotionEffects.attachButtonPress(changelogBtn, () -> currentPrefs.reduceMotion());
+
         Button closeBtn = new Button("关闭");
         closeBtn.getStyleClass().add("btn-card");
         closeBtn.setOnAction(e -> overlayHost.closeModal());
         MotionEffects.attachButtonPress(closeBtn, () -> currentPrefs.reduceMotion());
 
-        HBox footer = new HBox(10, siteBtn, closeBtn);
+        HBox footer = new HBox(10, siteBtn, changelogBtn, closeBtn);
         footer.setAlignment(Pos.CENTER_RIGHT);
 
         overlayHost.openModal("关于 GitID Desktop", body, footer, 500);

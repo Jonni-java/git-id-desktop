@@ -11,6 +11,7 @@ import javafx.animation.SequentialTransition;
 import javafx.animation.TranslateTransition;
 import javafx.application.Platform;
 import javafx.collections.ListChangeListener;
+import javafx.scene.CacheHint;
 import javafx.scene.Node;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -95,6 +96,7 @@ public final class MotionEffects {
     }
 
     public static void playPageEnter(Node page, BooleanSupplier reduceMotion) {
+        stopPropertyAnim(page, "gitid.pageAnim");
         if (reduceMotion.getAsBoolean()) {
             page.setOpacity(1.0);
             page.setTranslateY(0);
@@ -102,12 +104,13 @@ public final class MotionEffects {
             page.setScaleY(1.0);
             return;
         }
+        page.setScaleX(1.0);
+        page.setScaleY(1.0);
         page.setOpacity(0.0);
-        page.setTranslateY(10);
-        page.setScaleX(0.992);
-        page.setScaleY(0.992);
+        page.setTranslateY(8);
+        enableAnimCache(page);
 
-        Duration d = Duration.millis(260);
+        Duration d = Duration.millis(200);
         FadeTransition ft = new FadeTransition(d, page);
         ft.setInterpolator(SMOOTH);
         ft.setToValue(1.0);
@@ -116,19 +119,22 @@ public final class MotionEffects {
         tt.setInterpolator(SPRING);
         tt.setToY(0);
 
-        ScaleTransition st = new ScaleTransition(d, page);
-        st.setInterpolator(SPRING);
-        st.setToX(1.0);
-        st.setToY(1.0);
-
-        new ParallelTransition(ft, tt, st).play();
+        ParallelTransition pt = new ParallelTransition(ft, tt);
+        pt.setOnFinished(e -> {
+            if (page.getProperties().get("gitid.pageAnim") == pt) {
+                restoreAnimCache(page);
+            }
+        });
+        page.getProperties().put("gitid.pageAnim", pt);
+        Platform.runLater(() -> {
+            if (page.getProperties().get("gitid.pageAnim") == pt) {
+                pt.play();
+            }
+        });
     }
 
     public static void playDirectionalSwitch(Node panel, int direction, BooleanSupplier reduceMotion) {
-        Object prev = panel.getProperties().get("gitid.switchAnim");
-        if (prev instanceof Animation anim) {
-            anim.stop();
-        }
+        stopPropertyAnim(panel, "gitid.switchAnim");
         if (reduceMotion.getAsBoolean()) {
             panel.setOpacity(1.0);
             panel.setTranslateY(0);
@@ -136,13 +142,14 @@ public final class MotionEffects {
             panel.setScaleY(1.0);
             return;
         }
+        panel.setScaleX(1.0);
+        panel.setScaleY(1.0);
         panel.setOpacity(0.0);
         panel.setTranslateX(0);
-        panel.setTranslateY(direction >= 0 ? 16 : -16);
-        panel.setScaleX(0.992);
-        panel.setScaleY(0.992);
+        panel.setTranslateY(direction >= 0 ? 12 : -12);
+        enableAnimCache(panel);
 
-        Duration d = Duration.millis(240);
+        Duration d = Duration.millis(190);
         FadeTransition ft = new FadeTransition(d, panel);
         ft.setInterpolator(SMOOTH);
         ft.setToValue(1.0);
@@ -151,14 +158,18 @@ public final class MotionEffects {
         tt.setInterpolator(SPRING);
         tt.setToY(0);
 
-        ScaleTransition st = new ScaleTransition(d, panel);
-        st.setInterpolator(SPRING);
-        st.setToX(1.0);
-        st.setToY(1.0);
-
-        ParallelTransition pt = new ParallelTransition(ft, tt, st);
+        ParallelTransition pt = new ParallelTransition(ft, tt);
+        pt.setOnFinished(e -> {
+            if (panel.getProperties().get("gitid.switchAnim") == pt) {
+                restoreAnimCache(panel);
+            }
+        });
         panel.getProperties().put("gitid.switchAnim", pt);
-        pt.play();
+        Platform.runLater(() -> {
+            if (panel.getProperties().get("gitid.switchAnim") == pt) {
+                pt.play();
+            }
+        });
     }
 
     public static void playHorizontalSwitch(Node panel, int direction, BooleanSupplier reduceMotion) {
@@ -171,13 +182,14 @@ public final class MotionEffects {
             panel.setScaleY(1.0);
             return;
         }
+        panel.setScaleX(1.0);
+        panel.setScaleY(1.0);
         panel.setOpacity(0.0);
-        panel.setTranslateX(direction >= 0 ? 18 : -18);
+        panel.setTranslateX(direction >= 0 ? 12 : -12);
         panel.setTranslateY(0);
-        panel.setScaleX(0.992);
-        panel.setScaleY(0.992);
+        enableAnimCache(panel);
 
-        Duration d = Duration.millis(230);
+        Duration d = Duration.millis(190);
         FadeTransition ft = new FadeTransition(d, panel);
         ft.setInterpolator(SMOOTH);
         ft.setToValue(1.0);
@@ -186,14 +198,18 @@ public final class MotionEffects {
         tt.setInterpolator(SPRING);
         tt.setToX(0);
 
-        ScaleTransition st = new ScaleTransition(d, panel);
-        st.setInterpolator(SPRING);
-        st.setToX(1.0);
-        st.setToY(1.0);
-
-        ParallelTransition pt = new ParallelTransition(ft, tt, st);
+        ParallelTransition pt = new ParallelTransition(ft, tt);
+        pt.setOnFinished(e -> {
+            if (panel.getProperties().get("gitid.switchAnim") == pt) {
+                restoreAnimCache(panel);
+            }
+        });
         panel.getProperties().put("gitid.switchAnim", pt);
-        pt.play();
+        Platform.runLater(() -> {
+            if (panel.getProperties().get("gitid.switchAnim") == pt) {
+                pt.play();
+            }
+        });
     }
 
     public static void playContentRefresh(Node node, BooleanSupplier reduceMotion) {
@@ -278,8 +294,9 @@ public final class MotionEffects {
             node.setVisible(true);
             node.setOpacity(0.0);
             node.setTranslateY(-8);
+            enableAnimCache(node);
 
-            Duration d = Duration.millis(220);
+            Duration d = Duration.millis(200);
             FadeTransition ft = new FadeTransition(d, node);
             ft.setInterpolator(SMOOTH);
             ft.setToValue(1.0);
@@ -289,10 +306,16 @@ public final class MotionEffects {
             tt.setToY(0);
 
             ParallelTransition pt = new ParallelTransition(ft, tt);
+            pt.setOnFinished(ev -> {
+                if (node.getProperties().get("gitid.visAnim") == pt) {
+                    restoreAnimCache(node);
+                }
+            });
             node.getProperties().put("gitid.visAnim", pt);
             pt.play();
         } else {
-            Duration d = Duration.millis(180);
+            enableAnimCache(node);
+            Duration d = Duration.millis(170);
             FadeTransition ft = new FadeTransition(d, node);
             ft.setInterpolator(SMOOTH);
             ft.setToValue(0.0);
@@ -303,6 +326,9 @@ public final class MotionEffects {
 
             ParallelTransition pt = new ParallelTransition(ft, tt);
             pt.setOnFinished(ev -> {
+                if (node.getProperties().get("gitid.visAnim") == pt) {
+                    restoreAnimCache(node);
+                }
                 if (Boolean.FALSE.equals(node.getProperties().get("gitid.visTarget"))) {
                     node.setVisible(false);
                     node.setManaged(false);
@@ -474,7 +500,18 @@ public final class MotionEffects {
         Object prev = node.getProperties().get(key);
         if (prev instanceof Animation anim) {
             anim.stop();
+            restoreAnimCache(node);
         }
+    }
+
+    private static void enableAnimCache(Node node) {
+        node.setCache(true);
+        node.setCacheHint(CacheHint.SPEED);
+    }
+
+    private static void restoreAnimCache(Node node) {
+        node.setCache(false);
+        node.setCacheHint(CacheHint.DEFAULT);
     }
 
     public static void playThemeWave(Region waveLayer, BooleanSupplier reduceMotion) {

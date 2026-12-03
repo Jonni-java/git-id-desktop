@@ -96,6 +96,26 @@
     -fx-padding: 0 16 0 16;
 }
 
+.nav-item.nav-item-collapsed {
+    -fx-padding: 0;
+    -fx-alignment: CENTER;
+    -fx-content-display: GRAPHIC_ONLY;
+}
+
+.nav-item.sidebar-version-btn {
+    -fx-padding: 0 8 0 8;
+    -fx-min-height: 28;
+    -fx-pref-height: 28;
+    -fx-max-height: 28;
+    -fx-alignment: CENTER_LEFT;
+}
+
+.nav-item.sidebar-version-btn-collapsed {
+    -fx-padding: 0;
+    -fx-alignment: CENTER;
+    -fx-content-display: GRAPHIC_ONLY;
+}
+
 /* Topbar 32px pill items */
 .topbar-item {
     -fx-background-color: -app-card;
@@ -163,6 +183,14 @@
     -fx-border-radius: 16;
     -fx-border-width: 1;
     -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.08), 14, 0, 0, 4);
+}
+
+.g-card-flat {
+    -fx-background-color: -app-card;
+    -fx-background-radius: 16;
+    -fx-border-color: -app-border;
+    -fx-border-radius: 16;
+    -fx-border-width: 1;
 }
 
 .g-card-accent {

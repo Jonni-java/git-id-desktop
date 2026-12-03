@@ -7,6 +7,7 @@ import com.suncall.gitid.ui.component.SegmentedSlider;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.CacheHint;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
@@ -70,6 +71,7 @@ public final class GuideAndOnboardingView extends VBox {
     private String currentDocLang = "zh";
     private final List<DocSection> docSections = new ArrayList<>();
     private Label emptySearchLabel;
+    private Button activeTocBtn;
 
     public GuideAndOnboardingView(BooleanSupplier reduceMotion, Consumer<String> toastNotifier) {
         super(14);
@@ -82,7 +84,13 @@ public final class GuideAndOnboardingView extends VBox {
         ScrollPane errorsTab = wrapScroll(buildErrorsTab());
         VBox manualTab = buildManualTab();
 
-        tabContentHost.getChildren().setAll(stepsTab);
+        tabContentHost.getChildren().setAll(stepsTab, platformsTab, errorsTab, manualTab);
+        platformsTab.setVisible(false);
+        platformsTab.setManaged(false);
+        errorsTab.setVisible(false);
+        errorsTab.setManaged(false);
+        manualTab.setVisible(false);
+        manualTab.setManaged(false);
         VBox.setVgrow(tabContentHost, Priority.ALWAYS);
 
         this.topTabs = new SegmentedSlider(
@@ -103,7 +111,11 @@ public final class GuideAndOnboardingView extends VBox {
                         case "manual" -> manualTab;
                         default -> stepsTab;
                     };
-                    tabContentHost.getChildren().setAll(target);
+                    for (Node child : tabContentHost.getChildren()) {
+                        boolean show = child == target;
+                        child.setVisible(show);
+                        child.setManaged(show);
+                    }
                     MotionEffects.playHorizontalSwitch(target, dir, reduceMotion);
                 });
 
@@ -128,6 +140,26 @@ public final class GuideAndOnboardingView extends VBox {
 
     public void selectTab(String tabKey) {
         topTabs.select(tabKey, true);
+    }
+
+    public void setLayoutFrozen(boolean frozen) {
+        if (docViewportScroll == null || docContentBox == null) {
+            return;
+        }
+        if (frozen) {
+            double w = docContentBox.getWidth();
+            if (docViewportScroll.isFitToWidth() && w > 0) {
+                docViewportScroll.setFitToWidth(false);
+                docContentBox.setMinWidth(w);
+                docContentBox.setPrefWidth(w);
+                docContentBox.setMaxWidth(w);
+            }
+        } else {
+            docContentBox.setMinWidth(Region.USE_COMPUTED_SIZE);
+            docContentBox.setPrefWidth(Region.USE_COMPUTED_SIZE);
+            docContentBox.setMaxWidth(Double.MAX_VALUE);
+            docViewportScroll.setFitToWidth(true);
+        }
     }
 
     public void selectStepMode(String mode) {
@@ -306,7 +338,9 @@ public final class GuideAndOnboardingView extends VBox {
                 errorCard("does not support this repository's hash algorithm（SHA-256 仓库不被 Gitee / GitCode 支持）", "badge-warn",
                         "解释：本地 Git 仓库初始化为 SHA-256 对象格式，但 Gitee、GitCode 等平台目前仅支持标准 SHA-1 仓库，推送时会被服务端直接拒绝。\n解决：终端运行 git rev-parse --show-object-format 确认格式；通过 git init --object-format=sha1 配合 git fast-export / fast-import 转为 SHA-1，并运行 git config --global init.defaultObjectFormat sha1 固定默认格式。"),
                 errorCard("This operation is not allowed because the repository is an image repository（GitCode 镜像仓只读禁推）", "badge-warn",
-                        "解释：目标仓库在平台网页端被创建为「镜像/外部导入同步仓库」，服务端默认锁死写权限，不允许从本地直接 git push。\n解决：在平台网页打开该仓库的「设置 → 仓库镜像」关闭同步规则，或删除后重新新建普通空白仓库（不要勾选导入/镜像与初始化 README）。"));
+                        "解释：目标仓库在平台网页端被创建为「镜像/外部导入同步仓库」，服务端默认锁死写权限，不允许从本地直接 git push。\n解决：在平台网页打开该仓库的「设置 → 仓库镜像」关闭同步规则，或删除后重新新建普通空白仓库（不要勾选导入/镜像与初始化 README）。"),
+                errorCard("403 Resource not accessible by personal access token（GitHub PAT 缺少 Actions / Release 写权限）", "badge-warn",
+                        "解释：保存的 GitHub 个人令牌缺少触发 Actions 云端打包或创建 Release 的权限。\n解决：前往 GitHub Settings → Developer settings → Personal access tokens 编辑当前令牌：细粒度令牌开启 Actions: Read and write 与 Contents: Read and write；经典令牌勾选 repo 与 workflow，保存后原令牌立即生效。"));
     }
 
     private VBox buildManualTab() {
@@ -350,7 +384,7 @@ public final class GuideAndOnboardingView extends VBox {
         tocCard.setPadding(new Insets(12));
 
         ScrollPane tocScroll = wrapScroll(tocCard);
-        tocScroll.getStyleClass().add("g-card");
+        tocScroll.getStyleClass().add("g-card-flat");
         tocScroll.setPrefWidth(232);
         tocScroll.setMinWidth(210);
         tocScroll.setMaxWidth(240);
@@ -358,7 +392,8 @@ public final class GuideAndOnboardingView extends VBox {
         this.docContentBox = new VBox(16);
         docContentBox.setPadding(new Insets(20, 24, 24, 24));
         this.docViewportScroll = wrapScroll(docContentBox);
-        docViewportScroll.getStyleClass().add("g-card");
+        docViewportScroll.getStyleClass().add("g-card-flat");
+        docViewportScroll.vvalueProperty().addListener((obs, o, nv) -> syncTocHighlightOnScroll());
         HBox.setHgrow(docViewportScroll, Priority.ALWAYS);
 
         HBox split = new HBox(14, tocScroll, docViewportScroll);
@@ -391,6 +426,7 @@ public final class GuideAndOnboardingView extends VBox {
         tocButtonsBox.getChildren().clear();
         docContentBox.getChildren().clear();
         docSections.clear();
+        activeTocBtn = null;
 
         VBox introBox = new VBox(10);
         VBox currentTarget = introBox;
@@ -477,6 +513,8 @@ public final class GuideAndOnboardingView extends VBox {
 
                 VBox secBox = new VBox(10);
                 secBox.setPadding(new Insets(6, 0, 6, 0));
+                secBox.setCache(true);
+                secBox.setCacheHint(CacheHint.QUALITY);
 
                 Label h2 = new Label(currentSecTitle);
                 h2.setStyle("-fx-font-size: 15.5px; -fx-font-weight: bold; -fx-text-fill: -app-text;");
@@ -565,6 +603,8 @@ public final class GuideAndOnboardingView extends VBox {
             activeSection.setSearchableText(currentSearchText.toString().toLowerCase(Locale.ROOT));
         }
         if (!introBox.getChildren().isEmpty()) {
+            introBox.setCache(true);
+            introBox.setCacheHint(CacheHint.QUALITY);
             docContentBox.getChildren().add(0, introBox);
         }
 
@@ -593,16 +633,43 @@ public final class GuideAndOnboardingView extends VBox {
     }
 
     private void highlightTocButton(Button active) {
+        if (activeTocBtn == active) {
+            return;
+        }
+        if (activeTocBtn != null) {
+            activeTocBtn.setStyle("-fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 6 10 6 10; "
+                    + "-fx-font-size: 12px; -fx-text-fill: -app-text-muted; -fx-min-height: 28;");
+        }
+        if (active != null) {
+            active.setStyle("-fx-background-color: -app-accent-soft; -fx-border-color: -app-accent-border; "
+                    + "-fx-border-width: 1; -fx-border-radius: 10; -fx-background-radius: 10; "
+                    + "-fx-padding: 6 10 6 10; -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -app-accent;");
+        }
+        activeTocBtn = active;
+    }
+
+    private void syncTocHighlightOnScroll() {
+        if (docSections.isEmpty() || docViewportScroll == null) {
+            return;
+        }
+        double scrollable = docContentBox.getHeight() - docViewportScroll.getViewportBounds().getHeight();
+        if (scrollable <= 0) {
+            return;
+        }
+        double topY = docViewportScroll.getVvalue() * scrollable + 48;
+        DocSection matched = null;
         for (DocSection sec : docSections) {
-            Button b = sec.tocBtn();
-            if (b == active) {
-                b.setStyle("-fx-background-color: -app-accent-soft; -fx-border-color: -app-accent-border; "
-                        + "-fx-border-width: 1; -fx-border-radius: 10; -fx-background-radius: 10; "
-                        + "-fx-padding: 6 10 6 10; -fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: -app-accent;");
-            } else {
-                b.setStyle("-fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 6 10 6 10; "
-                        + "-fx-font-size: 12px; -fx-text-fill: -app-text-muted; -fx-min-height: 28;");
+            if (!sec.container().isVisible()) {
+                continue;
             }
+            if (matched == null || sec.container().getBoundsInParent().getMinY() <= topY) {
+                matched = sec;
+            } else {
+                break;
+            }
+        }
+        if (matched != null) {
+            highlightTocButton(matched.tocBtn());
         }
     }
 
@@ -817,6 +884,7 @@ public final class GuideAndOnboardingView extends VBox {
     private static ScrollPane wrapScroll(Node content) {
         ScrollPane scroll = new ScrollPane(content);
         scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         return scroll;
     }
 
