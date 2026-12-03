@@ -2,7 +2,9 @@ package com.suncall.gitid.ui.view;
 
 import com.suncall.gitid.core.api.GitIdCoreService;
 import com.suncall.gitid.core.model.UserPreferences;
+import com.suncall.gitid.core.update.SemVer;
 import com.suncall.gitid.core.update.UpdateCheckResult;
+import com.suncall.gitid.ui.component.AppFonts;
 import com.suncall.gitid.ui.component.AsyncRunner;
 import com.suncall.gitid.ui.component.MotionEffects;
 import com.suncall.gitid.ui.component.OverlayHost;
@@ -19,9 +21,15 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Shared optional/force remote update modal with live download progress bar and SHA-256 verification.
@@ -79,7 +87,10 @@ public final class UpdateModalHelper {
         }
         ScrollPane logScroll = new ScrollPane(logBox);
         logScroll.setFitToWidth(true);
-        logScroll.setMaxHeight(200);
+        logScroll.setMinHeight(200);
+        logScroll.setPrefHeight(280);
+        logScroll.setMaxHeight(360);
+        VBox.setVgrow(logScroll, Priority.ALWAYS);
 
         ProgressBar progressBar = new ProgressBar(0);
         progressBar.setMaxWidth(Double.MAX_VALUE);
@@ -189,8 +200,234 @@ public final class UpdateModalHelper {
                 force ? "⚠️ 安全/重要版本强制更新" : "版本更新提醒",
                 body,
                 footer,
-                560,
+                620,
                 !force
         );
+    }
+
+    public record ReleaseNote(String version, String date, List<String> items) {
+    }
+
+    private static final Pattern VERSION_HEADER_PATTERN =
+            Pattern.compile("^##\\s+v?([0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.]+)?)\\s*(?:\\(([^)]+)\\))?.*$");
+
+    public static List<ReleaseNote> loadEmbeddedChangelog() {
+        String raw = "";
+        try (InputStream in = UpdateModalHelper.class.getResourceAsStream("/docs/CHANGELOG.md")) {
+            if (in != null) {
+                raw = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } catch (IOException ignored) {
+        }
+        List<ReleaseNote> notes = new ArrayList<>();
+        String curVer = null;
+        String curDate = "";
+        List<String> curItems = new ArrayList<>();
+        String curSection = "";
+
+        for (String line : raw.replace("\r\n", "\n").split("\n")) {
+            String trimmed = line.trim();
+            Matcher hm = VERSION_HEADER_PATTERN.matcher(trimmed);
+            if (hm.matches()) {
+                if (curVer != null) {
+                    notes.add(new ReleaseNote(curVer, curDate, List.copyOf(curItems)));
+                }
+                curVer = hm.group(1);
+                curDate = hm.group(2) != null ? hm.group(2).trim() : "";
+                curItems = new ArrayList<>();
+                curSection = "";
+                continue;
+            }
+            if (curVer == null) {
+                continue;
+            }
+            if (trimmed.startsWith("### ")) {
+                curSection = trimmed.substring(4).trim();
+                curItems.add("[" + curSection + "]");
+            } else if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+                String text = trimmed.substring(2).trim().replace("**", "").replace("`", "");
+                if (!text.isEmpty()) {
+                    curItems.add(text);
+                }
+            }
+        }
+        if (curVer != null) {
+            notes.add(new ReleaseNote(curVer, curDate, List.copyOf(curItems)));
+        }
+        return notes;
+    }
+
+    /**
+     * Post-update / first-launch "What's New" dialog showing current release highlights and marking version as seen.
+     */
+    public static void showWhatsNewDialog(
+            GitIdCoreService core,
+            OverlayHost overlay,
+            String previousVersion,
+            Consumer<UserPreferences> onPrefsUpdated,
+            Runnable onCheckUpdate) {
+        String curVer = core.currentAppVersion();
+        String prevNormalized = (previousVersion == null || previousVersion.isBlank())
+                ? ""
+                : SemVer.parse(previousVersion).formatted();
+        boolean upgraded = !prevNormalized.isEmpty() && !prevNormalized.equals(curVer);
+        BooleanSupplier reduceMotion = () -> core.getPreferences().reduceMotion();
+
+        try {
+            UserPreferences saved = core.markVersionSeen(curVer);
+            if (onPrefsUpdated != null) {
+                onPrefsUpdated.accept(saved);
+            }
+        } catch (IOException ignored) {
+        }
+
+        List<ReleaseNote> notes = loadEmbeddedChangelog();
+        ReleaseNote currentNote = notes.stream()
+                .filter(n -> SemVer.parse(n.version()).formatted().equals(curVer))
+                .findFirst()
+                .orElse(notes.isEmpty() ? new ReleaseNote(curVer, "", List.of("常规功能完善与稳定性增强。")) : notes.get(0));
+
+        Label badge = new Label(upgraded ? "✨ 已更新至新版本" : "✨ 欢迎使用当前版本");
+        badge.getStyleClass().add("badge-accent");
+
+        Label title = new Label("GitID Desktop v" + curVer
+                + (currentNote.date().isBlank() ? "" : " · " + currentNote.date()));
+        title.getStyleClass().add("section-title");
+        if (AppFonts.isAsciiOnly(title.getText())) {
+            title.getStyleClass().add("mono-text");
+        }
+
+        Label sub = new Label(upgraded
+                ? "已从 v" + prevNormalized + " 平滑升级到 v" + curVer + "，以下是本次更新重点内容："
+                : "当前运行版本：v" + curVer + "。以下是本版本核心亮点与更新记录：");
+        sub.getStyleClass().add("body-text");
+        sub.setWrapText(true);
+
+        VBox content = new VBox(10);
+        content.getChildren().add(buildReleaseNoteCard(currentNote, true));
+
+        List<ReleaseNote> olderNotes = notes.stream()
+                .filter(n -> !n.version().equals(currentNote.version()))
+                .toList();
+        for (ReleaseNote older : olderNotes) {
+            content.getChildren().add(buildReleaseNoteCard(older, false));
+        }
+
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.setFitToWidth(true);
+        scroll.setMinHeight(260);
+        scroll.setPrefHeight(380);
+        scroll.setMaxHeight(440);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+
+        VBox body = new VBox(12, new HBox(8, badge, title), sub, scroll);
+
+        Button checkBtn = new Button("检查更新");
+        checkBtn.getStyleClass().add("btn-card");
+        MotionEffects.attachButtonPress(checkBtn, reduceMotion);
+        checkBtn.setOnAction(e -> {
+            overlay.closeModal();
+            if (onCheckUpdate != null) {
+                onCheckUpdate.run();
+            }
+        });
+
+        Button okBtn = new Button("我知道了，开始使用");
+        okBtn.getStyleClass().add("btn-accent");
+        MotionEffects.attachButtonPress(okBtn, reduceMotion);
+        okBtn.setOnAction(e -> overlay.closeModal());
+
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        HBox footer = new HBox(10, checkBtn, sp, okBtn);
+        footer.setAlignment(Pos.CENTER_RIGHT);
+
+        overlay.openModal(
+                upgraded ? "✨ 更新成功 · 版本亮点" : "✨ 版本更新日志 · v" + curVer,
+                body,
+                footer,
+                640
+        );
+    }
+
+    public static void showChangelogDialog(
+            GitIdCoreService core,
+            OverlayHost overlay,
+            Runnable onCheckUpdate) {
+        String curVer = core.currentAppVersion();
+        BooleanSupplier reduceMotion = () -> core.getPreferences().reduceMotion();
+        List<ReleaseNote> notes = loadEmbeddedChangelog();
+
+        VBox content = new VBox(10);
+        if (notes.isEmpty()) {
+            content.getChildren().add(buildReleaseNoteCard(
+                    new ReleaseNote(curVer, "", List.of("暂无内置历史日志记录。")), true));
+        } else {
+            for (ReleaseNote note : notes) {
+                boolean isCurrent = SemVer.parse(note.version()).formatted().equals(curVer);
+                content.getChildren().add(buildReleaseNoteCard(note, isCurrent));
+            }
+        }
+
+        ScrollPane scroll = new ScrollPane(content);
+        scroll.setFitToWidth(true);
+        scroll.setMinHeight(320);
+        scroll.setPrefHeight(440);
+        scroll.setMaxHeight(480);
+
+        Button checkBtn = new Button("检查更新");
+        checkBtn.getStyleClass().add("btn-soft");
+        MotionEffects.attachButtonPress(checkBtn, reduceMotion);
+        checkBtn.setOnAction(e -> {
+            overlay.closeModal();
+            if (onCheckUpdate != null) {
+                onCheckUpdate.run();
+            }
+        });
+
+        Button closeBtn = new Button("关闭");
+        closeBtn.getStyleClass().add("btn-accent");
+        MotionEffects.attachButtonPress(closeBtn, reduceMotion);
+        closeBtn.setOnAction(e -> overlay.closeModal());
+
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        HBox footer = new HBox(10, checkBtn, sp, closeBtn);
+        footer.setAlignment(Pos.CENTER_RIGHT);
+
+        overlay.openModal("版本更新日志（当前 v" + curVer + "）", scroll, footer, 660);
+    }
+
+    private static VBox buildReleaseNoteCard(ReleaseNote note, boolean isCurrent) {
+        Label verLbl = new Label("v" + note.version() + (note.date().isBlank() ? "" : "  ·  " + note.date()));
+        verLbl.getStyleClass().add("card-title");
+        if (AppFonts.isAsciiOnly(verLbl.getText())) {
+            verLbl.getStyleClass().add("mono-text");
+        }
+        HBox head = new HBox(8, verLbl);
+        head.setAlignment(Pos.CENTER_LEFT);
+        if (isCurrent) {
+            Label curBadge = new Label("当前版本");
+            curBadge.getStyleClass().add("badge-ok");
+            head.getChildren().add(curBadge);
+        }
+
+        VBox card = new VBox(6, head);
+        card.getStyleClass().add("g-subcard");
+        card.setPadding(new Insets(12));
+        for (String item : note.items()) {
+            if (item.startsWith("[") && item.endsWith("]") && item.length() > 2) {
+                Label secLbl = new Label(item.substring(1, item.length() - 1));
+                secLbl.getStyleClass().add("accent-text");
+                secLbl.setPadding(new Insets(4, 0, 0, 0));
+                card.getChildren().add(secLbl);
+            } else {
+                Label itemLbl = new Label("• " + item);
+                itemLbl.getStyleClass().add("body-text");
+                itemLbl.setWrapText(true);
+                card.getChildren().add(itemLbl);
+            }
+        }
+        return card;
     }
 }

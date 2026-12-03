@@ -449,6 +449,11 @@ public final class SettingsAndMaintenanceView extends VBox {
         updateStatusBadge = new Label("待检测");
         updateStatusBadge.getStyleClass().add("badge-muted");
 
+        Button changelogBtn = new Button("查看更新日志");
+        changelogBtn.getStyleClass().add("btn-card");
+        changelogBtn.setOnAction(e -> UpdateModalHelper.showChangelogDialog(core, overlay, this::triggerManualUpdateCheck));
+        MotionEffects.attachButtonPress(changelogBtn, reduceMotion);
+
         Button checkBtn = new Button("立即检查更新");
         checkBtn.getStyleClass().add("btn-accent");
         checkBtn.setOnAction(e -> triggerManualUpdateCheck());
@@ -458,7 +463,7 @@ public final class SettingsAndMaintenanceView extends VBox {
         HBox.setHgrow(sp, Priority.ALWAYS);
         HBox topCard = new HBox(10,
                 new VBox(4, curVer, muted("更新源由软件内置自动调度，支持可选更新、跳过版本及安全强制更新")),
-                sp, updateStatusBadge, checkBtn);
+                sp, updateStatusBadge, changelogBtn, checkBtn);
         topCard.getStyleClass().add("g-subcard");
         topCard.setPadding(new Insets(14));
         topCard.setAlignment(Pos.CENTER_LEFT);

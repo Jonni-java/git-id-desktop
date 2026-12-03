@@ -82,7 +82,7 @@ public final class OverlayHost extends StackPane {
         });
 
         modalBox.getStyleClass().add("modal-box");
-        modalBox.setMaxHeight(640);
+        modalBox.setMaxHeight(Region.USE_PREF_SIZE);
         modalBackdrop.getChildren().add(modalBox);
     }
 
@@ -127,6 +127,7 @@ public final class OverlayHost extends StackPane {
 
         StackPane bodyWrap = new StackPane(body);
         bodyWrap.setPadding(new Insets(16, 18, 16, 18));
+        bodyWrap.setMaxHeight(540);
         VBox.setVgrow(bodyWrap, Priority.ALWAYS);
 
         drawerPanel.getChildren().addAll(header, bodyWrap);
@@ -231,6 +232,7 @@ public final class OverlayHost extends StackPane {
 
         StackPane bodyWrap = new StackPane(body);
         bodyWrap.setPadding(new Insets(16, 18, 16, 18));
+        bodyWrap.setMaxHeight(540);
         VBox.setVgrow(bodyWrap, Priority.ALWAYS);
 
         modalBox.getChildren().addAll(header, bodyWrap);
