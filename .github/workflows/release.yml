@@ -169,11 +169,15 @@ jobs:
           MAC_X64="$(ls release-assets/*mac-x64.dmg | head -n 1)"
           WIN_X64="$(ls release-assets/*.exe | head -n 1)"
           LINUX_X64="$(ls release-assets/*.deb | head -n 1)"
+          GITEE_REPO="${{ vars.GITID_UPDATE_GITEE }}"
+          if [[ -z "$GITEE_REPO" && -f pom.xml ]]; then
+            GITEE_REPO="$(sed -n 's:.*<gitid.update.gitee>\(.*\)</gitid.update.gitee>.*:\1:p' pom.xml | head -n 1 | xargs)"
+          fi
           bash packaging/generate-update-manifest.sh \
             --version "${{ needs.resolve-meta.outputs.version }}" \
             --min-version "${{ inputs.min_supported_version || '' }}" \
             --force-versions "${{ inputs.force_update_versions || '' }}" \
-            --gitee-repo "${{ vars.GITID_UPDATE_GITEE }}" \
+            --gitee-repo "$GITEE_REPO" \
             --github-repo "${{ vars.GITID_UPDATE_GITHUB || github.repository }}" \
             --changelog "${{ inputs.changelog || '多平台打包正式发布' }}" \
             --mac-arm64 "$MAC_ARM64" \

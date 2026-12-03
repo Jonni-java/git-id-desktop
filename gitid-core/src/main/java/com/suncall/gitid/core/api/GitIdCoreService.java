@@ -7,6 +7,8 @@ import com.suncall.gitid.core.account.AccountService;
 import com.suncall.gitid.core.binding.BindingService;
 import com.suncall.gitid.core.config.AtomicConfigWriter;
 import com.suncall.gitid.core.distribution.DistributionService;
+import com.suncall.gitid.core.distribution.PackageBuildService;
+import com.suncall.gitid.core.distribution.ReleasePublishService;
 import com.suncall.gitid.core.git.GitCliAdapter;
 import com.suncall.gitid.core.git.LocalRepoInspector;
 import com.suncall.gitid.core.guard.HookGuardInstaller;
@@ -31,6 +33,7 @@ import com.suncall.gitid.core.storage.OsCompatibility;
 import com.suncall.gitid.core.storage.PreferencesStore;
 import com.suncall.gitid.core.storage.SingleInstanceLock;
 import com.suncall.gitid.core.update.AppBuildInfo;
+import com.suncall.gitid.core.update.SemVer;
 import com.suncall.gitid.core.update.UpdateCheckResult;
 import com.suncall.gitid.core.update.UpdateService;
 import com.suncall.gitid.core.verify.IdentityVerifier;
@@ -69,6 +72,8 @@ public final class GitIdCoreService implements AutoCloseable {
     private final IdentityVerifier identityVerifier;
     private final PlatformClientRegistry platformClients;
     private final DistributionService distributionService;
+    private final PackageBuildService packageBuildService;
+    private final ReleasePublishService releasePublishService;
     private final InboxService inboxService;
     private final UpdateService updateService;
     private final ObjectMapper jsonMapper;
@@ -109,6 +114,10 @@ public final class GitIdCoreService implements AutoCloseable {
         this.platformClients = new PlatformClientRegistry();
         this.distributionService = new DistributionService(
                 paths, databaseManager, accountService, bindingService, gitCliAdapter);
+        this.packageBuildService = new PackageBuildService(
+                accountService, bindingService, distributionService, gitCliAdapter, platformClients);
+        this.releasePublishService = new ReleasePublishService(
+                paths, accountService, bindingService, distributionService, gitCliAdapter, platformClients);
         this.inboxService = new InboxService(
                 paths, accountService, bindingService, distributionService, gitCliAdapter, platformClients);
         this.updateService = new UpdateService();
@@ -235,6 +244,14 @@ public final class GitIdCoreService implements AutoCloseable {
         return distributionService;
     }
 
+    public PackageBuildService packager() {
+        return packageBuildService;
+    }
+
+    public ReleasePublishService releases() {
+        return releasePublishService;
+    }
+
     public InboxService inbox() {
         return inboxService;
     }
@@ -278,6 +295,11 @@ public final class GitIdCoreService implements AutoCloseable {
 
     public UserPreferences clearSkippedVersion() throws IOException {
         return updatePreferences(getPreferences().withSkippedVersion(""));
+    }
+
+    public UserPreferences markVersionSeen(String version) throws IOException {
+        String normalized = version == null || version.isBlank() ? "" : SemVer.parse(version).formatted();
+        return updatePreferences(getPreferences().withLastSeenVersion(normalized));
     }
 
     public IdentityVerifier.VerificationResult verifyAccountWithPlatformApi(String accountId)
