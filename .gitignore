@@ -16,4 +16,3 @@ target/
 *.exe
 *.deb
 *.rpm
-update-manifest.json

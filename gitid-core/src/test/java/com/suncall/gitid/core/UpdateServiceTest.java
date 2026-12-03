@@ -75,6 +75,7 @@ class UpdateServiceTest {
         assertEquals("https://raw.githubusercontent.com/suncall/gitid/main/update-manifest.json",
                 UpdateService.resolveManifestUrl("suncall/gitid.git", false));
         assertFalse(AppBuildInfo.currentVersion().isBlank());
+        assertTrue(AppBuildInfo.builtInGiteeUpdateSource().contains("jonniyang/git-id-desktop"));
     }
 
     @Test
@@ -82,10 +83,17 @@ class UpdateServiceTest {
         UpdateService service = new UpdateService();
 
         // 0. Unconfigured -> NOT_CONFIGURED (user-friendly message, never asks user to enter URLs)
-        UpdateCheckResult unconfigured = service.checkForUpdate(
-                "1.0.0", "mac-arm64", UserPreferences.defaults(), true);
-        assertEquals(UpdateCheckResult.UpdateStatus.NOT_CONFIGURED, unconfigured.status());
-        assertFalse(unconfigured.message().contains("填入"));
+        System.setProperty("gitid.update.gitee", "");
+        System.setProperty("gitid.update.github", "");
+        try {
+            UpdateCheckResult unconfigured = service.checkForUpdate(
+                    "1.0.0", "mac-arm64", UserPreferences.defaults(), true);
+            assertEquals(UpdateCheckResult.UpdateStatus.NOT_CONFIGURED, unconfigured.status());
+            assertFalse(unconfigured.message().contains("填入"));
+        } finally {
+            System.clearProperty("gitid.update.gitee");
+            System.clearProperty("gitid.update.github");
+        }
 
         // 0B. Built-in source injected via build/system property works without any user config
         giteeJson.set(manifestJson("1.2.0", "1.0.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
@@ -99,52 +107,60 @@ class UpdateServiceTest {
             System.clearProperty("gitid.update.gitee");
         }
 
-        // 1. Gitee healthy -> hits Gitee first with optional update & changelog
-        giteeJson.set(manifestJson("1.2.0", "1.0.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
-        githubJson.set(manifestJson("1.2.0", "1.0.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
-        UserPreferences prefs = UserPreferences.defaults().withUpdateSettings(
-                "auto", true, "", baseUrl + "/gitee/update-manifest.json", baseUrl + "/github/update-manifest.json");
+        // 1~5. Dual-source mock server tests (isolate built-in remote source so unit tests stay offline)
+        System.setProperty("gitid.update.gitee", "");
+        System.setProperty("gitid.update.github", "");
+        try {
+            // 1. Gitee healthy -> hits Gitee first with optional update & changelog
+            giteeJson.set(manifestJson("1.2.0", "1.0.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
+            githubJson.set(manifestJson("1.2.0", "1.0.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
+            UserPreferences prefs = UserPreferences.defaults().withUpdateSettings(
+                    "auto", true, "", baseUrl + "/gitee/update-manifest.json", baseUrl + "/github/update-manifest.json");
 
-        UpdateCheckResult optRes = service.checkForUpdate("1.0.0", "mac-arm64", prefs, false);
-        assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE, optRes.status());
-        assertEquals("Gitee", optRes.sourceUsed());
-        assertFalse(optRes.forceUpdate());
-        assertEquals(2, optRes.changelog().size());
+            UpdateCheckResult optRes = service.checkForUpdate("1.0.0", "mac-arm64", prefs, false);
+            assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE, optRes.status());
+            assertEquals("Gitee", optRes.sourceUsed());
+            assertFalse(optRes.forceUpdate());
+            assertEquals(2, optRes.changelog().size());
 
-        // 2. Gitee fails (503) -> auto falls back to GitHub cleanly
-        giteeStatus.set(503);
-        UpdateCheckResult fallbackRes = service.checkForUpdate("1.0.0", "mac-arm64", prefs, false);
-        assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE, fallbackRes.status());
-        assertEquals("GitHub", fallbackRes.sourceUsed());
-        giteeStatus.set(200);
+            // 2. Gitee fails (503) -> auto falls back to GitHub cleanly
+            giteeStatus.set(503);
+            UpdateCheckResult fallbackRes = service.checkForUpdate("1.0.0", "mac-arm64", prefs, false);
+            assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE, fallbackRes.status());
+            assertEquals("GitHub", fallbackRes.sourceUsed());
+            giteeStatus.set(200);
 
-        // 3. Skip v1.2.0 -> silent check skips it, manual check still surfaces it, v1.3.0 notifies again
-        UserPreferences skippedPrefs = prefs.withSkippedVersion("1.2.0");
-        assertEquals(UpdateCheckResult.UpdateStatus.SKIPPED_VERSION,
-                service.checkForUpdate("1.0.0", "mac-arm64", skippedPrefs, false).status());
-        assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE,
-                service.checkForUpdate("1.0.0", "mac-arm64", skippedPrefs, true).status());
+            // 3. Skip v1.2.0 -> silent check skips it, manual check still surfaces it, v1.3.0 notifies again
+            UserPreferences skippedPrefs = prefs.withSkippedVersion("1.2.0");
+            assertEquals(UpdateCheckResult.UpdateStatus.SKIPPED_VERSION,
+                    service.checkForUpdate("1.0.0", "mac-arm64", skippedPrefs, false).status());
+            assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE,
+                    service.checkForUpdate("1.0.0", "mac-arm64", skippedPrefs, true).status());
 
-        giteeJson.set(manifestJson("1.3.0", "1.0.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
-        assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE,
-                service.checkForUpdate("1.0.0", "mac-arm64", skippedPrefs, false).status());
+            giteeJson.set(manifestJson("1.3.0", "1.0.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
+            assertEquals(UpdateCheckResult.UpdateStatus.OPTIONAL_UPDATE,
+                    service.checkForUpdate("1.0.0", "mac-arm64", skippedPrefs, false).status());
 
-        // 4A. Force update when below minSupportedVersion (overrides skippedVersion!)
-        giteeJson.set(manifestJson("1.3.0", "1.1.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
-        UserPreferences skippedNext = prefs.withSkippedVersion("1.3.0");
-        UpdateCheckResult belowMin = service.checkForUpdate("1.0.0", "mac-arm64", skippedNext, false);
-        assertEquals(UpdateCheckResult.UpdateStatus.FORCE_UPDATE, belowMin.status());
-        assertTrue(belowMin.forceUpdate());
+            // 4A. Force update when below minSupportedVersion (overrides skippedVersion!)
+            giteeJson.set(manifestJson("1.3.0", "1.1.0", "[]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
+            UserPreferences skippedNext = prefs.withSkippedVersion("1.3.0");
+            UpdateCheckResult belowMin = service.checkForUpdate("1.0.0", "mac-arm64", skippedNext, false);
+            assertEquals(UpdateCheckResult.UpdateStatus.FORCE_UPDATE, belowMin.status());
+            assertTrue(belowMin.forceUpdate());
 
-        // 4B. Force update when explicitly targeted in forceUpdateVersions
-        giteeJson.set(manifestJson("1.3.0", "1.0.0", "[\"1.0.0\"]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
-        UpdateCheckResult targetedForce = service.checkForUpdate("1.0.0", "mac-arm64", skippedNext, false);
-        assertEquals(UpdateCheckResult.UpdateStatus.FORCE_UPDATE, targetedForce.status());
-        assertTrue(targetedForce.forceUpdate());
+            // 4B. Force update when explicitly targeted in forceUpdateVersions
+            giteeJson.set(manifestJson("1.3.0", "1.0.0", "[\"1.0.0\"]", baseUrl + "/downloads/GitID-1.2.0.dmg", installerSha256));
+            UpdateCheckResult targetedForce = service.checkForUpdate("1.0.0", "mac-arm64", skippedNext, false);
+            assertEquals(UpdateCheckResult.UpdateStatus.FORCE_UPDATE, targetedForce.status());
+            assertTrue(targetedForce.forceUpdate());
 
-        // 5. Already up-to-date
-        assertEquals(UpdateCheckResult.UpdateStatus.UP_TO_DATE,
-                service.checkForUpdate("1.3.0", "mac-arm64", skippedNext, true).status());
+            // 5. Already up-to-date
+            assertEquals(UpdateCheckResult.UpdateStatus.UP_TO_DATE,
+                    service.checkForUpdate("1.3.0", "mac-arm64", skippedNext, true).status());
+        } finally {
+            System.clearProperty("gitid.update.gitee");
+            System.clearProperty("gitid.update.github");
+        }
 
         // 6. Streaming download + SHA-256 verification (valid vs tampered)
         AtomicLong lastProgress = new AtomicLong(0);

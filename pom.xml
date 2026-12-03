@@ -31,8 +31,8 @@
         <slf4j.version>2.0.16</slf4j.version>
         <logback.version>1.5.12</logback.version>
         <junit.version>5.11.3</junit.version>
-        <gitid.update.gitee></gitid.update.gitee>
-        <gitid.update.github></gitid.update.github>
+        <gitid.update.gitee>jonniyang/git-id-desktop</gitid.update.gitee>
+        <gitid.update.github>Jonni-java/git-id-desktop</gitid.update.github>
     </properties>
 
     <dependencyManagement>

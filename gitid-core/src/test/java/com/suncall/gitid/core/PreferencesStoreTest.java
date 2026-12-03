@@ -26,7 +26,7 @@ class PreferencesStoreTest {
 
         UserPreferences custom = new UserPreferences(
                 "mooncall", true, "light", "dark",
-                true, false, true, "full", true);
+                true, false, true, "full", true).withLastSeenVersion("1.0.0");
         writer.save(custom);
 
         PreferencesStore reader = new PreferencesStore(file);
@@ -40,6 +40,7 @@ class PreferencesStoreTest {
         assertTrue(reloaded.sidebarCollapsed());
         assertEquals("full", reloaded.windowState());
         assertTrue(reloaded.onboardingDismissed());
+        assertEquals("1.0.0", reloaded.lastSeenVersion());
 
         UserPreferences reset = reader.reset();
         assertEquals("suncall", reset.theme());
@@ -83,5 +84,17 @@ class PreferencesStoreTest {
 
         PreferencesStore store = new PreferencesStore(file);
         assertEquals(UserPreferences.defaults(), store.load());
+    }
+
+    @Test
+    void defaultsLastSeenVersionWhenLoadingLegacyPreferencesJson(@TempDir Path tempDir) throws Exception {
+        Path file = tempDir.resolve("preferences.json");
+        Files.writeString(file, "{\"theme\":\"mooncall\",\"onboardingDismissed\":true}", StandardCharsets.UTF_8);
+
+        PreferencesStore store = new PreferencesStore(file);
+        UserPreferences loaded = store.load();
+        assertEquals("mooncall", loaded.theme());
+        assertTrue(loaded.onboardingDismissed());
+        assertEquals("", loaded.lastSeenVersion());
     }
 }

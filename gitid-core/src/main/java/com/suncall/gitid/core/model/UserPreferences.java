@@ -24,7 +24,8 @@ public record UserPreferences(
         Boolean autoCheckUpdates,
         String skippedVersion,
         String giteeUpdateSource,
-        String githubUpdateSource
+        String githubUpdateSource,
+        String lastSeenVersion
 ) {
     public static final String DEFAULT_THEME = "suncall";
     public static final String DEFAULT_DAY_THEME = "suncall";
@@ -39,8 +40,9 @@ public record UserPreferences(
             case "normal", "min", "full" -> windowState;
             default -> "normal";
         };
-        updateChannel = switch (updateChannel == null ? DEFAULT_UPDATE_CHANNEL : updateChannel.toLowerCase()) {
-            case "auto", "gitee", "github" -> updateChannel.toLowerCase();
+        String rawChannel = updateChannel == null ? DEFAULT_UPDATE_CHANNEL : updateChannel.toLowerCase();
+        updateChannel = switch (rawChannel) {
+            case "auto", "gitee", "github" -> rawChannel;
             default -> DEFAULT_UPDATE_CHANNEL;
         };
         if (autoCheckUpdates == null) {
@@ -49,6 +51,7 @@ public record UserPreferences(
         skippedVersion = skippedVersion == null ? "" : skippedVersion.trim();
         giteeUpdateSource = giteeUpdateSource == null ? "" : giteeUpdateSource.trim();
         githubUpdateSource = githubUpdateSource == null ? "" : githubUpdateSource.trim();
+        lastSeenVersion = lastSeenVersion == null ? "" : lastSeenVersion.trim();
     }
 
     /**
@@ -66,13 +69,36 @@ public record UserPreferences(
             boolean onboardingDismissed) {
         this(theme, followSystem, systemDayTheme, systemNightTheme,
                 reduceMotion, glassMode, sidebarCollapsed, windowState, onboardingDismissed,
-                DEFAULT_UPDATE_CHANNEL, Boolean.TRUE, "", "", "");
+                DEFAULT_UPDATE_CHANNEL, Boolean.TRUE, "", "", "", "");
+    }
+
+    /**
+     * Backward-compatible 14-argument constructor preserving existing callers without lastSeenVersion.
+     */
+    public UserPreferences(
+            String theme,
+            boolean followSystem,
+            String systemDayTheme,
+            String systemNightTheme,
+            boolean reduceMotion,
+            boolean glassMode,
+            boolean sidebarCollapsed,
+            String windowState,
+            boolean onboardingDismissed,
+            String updateChannel,
+            Boolean autoCheckUpdates,
+            String skippedVersion,
+            String giteeUpdateSource,
+            String githubUpdateSource) {
+        this(theme, followSystem, systemDayTheme, systemNightTheme,
+                reduceMotion, glassMode, sidebarCollapsed, windowState, onboardingDismissed,
+                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource, "");
     }
 
     public static UserPreferences defaults() {
         return new UserPreferences(
                 DEFAULT_THEME, false, "", "", false, true, false, "normal", false,
-                DEFAULT_UPDATE_CHANNEL, Boolean.TRUE, "", "", "");
+                DEFAULT_UPDATE_CHANNEL, Boolean.TRUE, "", "", "", "");
     }
 
     public boolean isAutoCheckUpdatesEnabled() {
@@ -97,35 +123,35 @@ public record UserPreferences(
                 Objects.requireNonNullElse(nextTheme, DEFAULT_THEME),
                 followSystem, systemDayTheme, systemNightTheme,
                 reduceMotion, glassMode, sidebarCollapsed, windowState, onboardingDismissed,
-                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource);
+                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource, lastSeenVersion);
     }
 
     public UserPreferences withFollowSystem(boolean nextFollowSystem, String dayTheme, String nightTheme) {
         return new UserPreferences(
                 theme, nextFollowSystem, dayTheme, nightTheme,
                 reduceMotion, glassMode, sidebarCollapsed, windowState, onboardingDismissed,
-                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource);
+                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource, lastSeenVersion);
     }
 
     public UserPreferences withReduceMotion(boolean nextReduceMotion) {
         return new UserPreferences(
                 theme, followSystem, systemDayTheme, systemNightTheme,
                 nextReduceMotion, glassMode, sidebarCollapsed, windowState, onboardingDismissed,
-                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource);
+                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource, lastSeenVersion);
     }
 
     public UserPreferences withOnboardingDismissed(boolean dismissed) {
         return new UserPreferences(
                 theme, followSystem, systemDayTheme, systemNightTheme,
                 reduceMotion, glassMode, sidebarCollapsed, windowState, dismissed,
-                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource);
+                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource, lastSeenVersion);
     }
 
     public UserPreferences withSidebarCollapsed(boolean collapsed) {
         return new UserPreferences(
                 theme, followSystem, systemDayTheme, systemNightTheme,
                 reduceMotion, glassMode, collapsed, windowState, onboardingDismissed,
-                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource);
+                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource, lastSeenVersion);
     }
 
     public UserPreferences withUpdateSettings(
@@ -137,13 +163,20 @@ public record UserPreferences(
         return new UserPreferences(
                 theme, followSystem, systemDayTheme, systemNightTheme,
                 reduceMotion, glassMode, sidebarCollapsed, windowState, onboardingDismissed,
-                nextChannel, nextAutoCheck, nextSkippedVersion, nextGiteeSource, nextGithubSource);
+                nextChannel, nextAutoCheck, nextSkippedVersion, nextGiteeSource, nextGithubSource, lastSeenVersion);
     }
 
     public UserPreferences withSkippedVersion(String nextSkippedVersion) {
         return withUpdateSettings(
                 updateChannel, isAutoCheckUpdatesEnabled(),
                 nextSkippedVersion, giteeUpdateSource, githubUpdateSource);
+    }
+
+    public UserPreferences withLastSeenVersion(String nextLastSeenVersion) {
+        return new UserPreferences(
+                theme, followSystem, systemDayTheme, systemNightTheme,
+                reduceMotion, glassMode, sidebarCollapsed, windowState, onboardingDismissed,
+                updateChannel, autoCheckUpdates, skippedVersion, giteeUpdateSource, githubUpdateSource, nextLastSeenVersion);
     }
 
     private static String normalizeThemeOrDefault(String value, String fallback) {

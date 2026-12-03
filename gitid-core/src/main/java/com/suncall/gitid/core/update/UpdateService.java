@@ -7,6 +7,7 @@ import com.suncall.gitid.core.security.SecretRedactor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -41,6 +42,7 @@ public final class UpdateService {
     public UpdateService() {
         this(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(6))
+                .proxy(ProxySelector.getDefault())
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build());
     }

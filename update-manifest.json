@@ -1,0 +1,17 @@
+{
+  "latestVersion": "1.0.0",
+  "minSupportedVersion": "1.0.0",
+  "forceUpdateVersions": [],
+  "releaseDate": "2026-12-03",
+  "releaseNotesUrl": {
+    "gitee": "https://gitee.com/jonniyang/git-id-desktop/releases/tag/v1.0.0"
+  },
+  "changelog": [
+    "多账号库与 SSH 物理隔离（支持 GitHub / Gitee / GitCode / GitLab / Gitea，一键生成并复制公钥、自动维护主机指纹）",
+    "项目目录绑定与 pre-push 防推错保护锁（修改账号自动同步所有已绑定项目配置与保护锁）",
+    "1 主 N 从多平台一键分发与开源收件箱（支持按仓库 URL 自动匹配平台账号、SHA-256 仓库兼容预警与本地 remote 自动自愈）",
+    "内嵌 Noto Sans SC / JetBrains Mono 开源字体、5 套主题配色与双语离线操作手册",
+    "内置版本更新日志与升级后首次启动更新说明弹窗，支持 Gitee / GitHub 双源更新检查与 SHA-256 下载校验"
+  ],
+  "packages": {}
+}

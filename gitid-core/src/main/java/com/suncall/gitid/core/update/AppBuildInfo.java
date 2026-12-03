@@ -37,9 +37,8 @@ public final class AppBuildInfo {
     }
 
     private static String resolveSource(String sysProp, String envKey, String buildPropKey) {
-        String fromSys = cleanValue(System.getProperty(sysProp));
-        if (!fromSys.isEmpty()) {
-            return fromSys;
+        if (System.getProperties().containsKey(sysProp)) {
+            return cleanValue(System.getProperty(sysProp));
         }
         String fromEnv = cleanValue(System.getenv(envKey));
         if (!fromEnv.isEmpty()) {
