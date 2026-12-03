@@ -1,18 +1,50 @@
+# Build & Maven
 target/
 **/target/
+dist/
+build/
+out/
+release-assets/
+*.class
+dependency-reduced-pom.xml
+
+# Packaging artifacts
+*.dmg
+*.app/
+*.exe
+*.msi
+*.pkg
+*.deb
+*.rpm
+*.AppImage
+*.zip
+*.tar.gz
+*.tgz
+
+# Python cache (packaging scripts)
+__pycache__/
+*.py[cod]
+
+# IDE & OS
 .idea/
 *.iml
 .vscode/
 .DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Runtime, database, logs & secrets
 *.db
 *.db-wal
 *.db-shm
 *.log
+hs_err_pid*.log
+replay_pid*.log
 *.key
 *.pem
+.env
+.env.*
+!.env.example
 .gitid-local/
-*.dmg
-*.app/
-*.exe
-*.deb
-*.rpm
