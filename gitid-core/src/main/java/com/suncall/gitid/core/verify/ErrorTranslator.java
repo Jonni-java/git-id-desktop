@@ -31,6 +31,16 @@ public final class ErrorTranslator {
             );
         }
 
+        if (lower.contains("resource not accessible by personal access token")
+                || (lower.contains("403") && (lower.contains("workflow") || lower.contains("actions/workflows")))) {
+            return new TranslatedError(
+                    "PAT_SCOPE_INSUFFICIENT",
+                    "403 Resource not accessible by personal access token（平台令牌权限不足）",
+                    "解释：当前保存的访问令牌（PAT）缺少目标操作所需的写权限（如触发 GitHub Actions 云端打包、创建 Release 或上传附件）。",
+                    "前往 GitHub Settings → Developer settings → Personal access tokens 编辑当前令牌：细粒度令牌（Fine-grained）请为目标仓库开启 Actions: Read and write 与 Contents: Read and write；经典令牌（Classic）请勾选 repo 与 workflow，保存后原令牌立即生效。"
+            );
+        }
+
         if (lower.contains("403") || (lower.contains("permission to") && lower.contains("denied to"))) {
             return new TranslatedError(
                     "HTTPS_CREDENTIAL_MISMATCH",

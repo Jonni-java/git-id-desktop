@@ -154,6 +154,14 @@ class IdentityVerifierAndErrorTranslatorTest {
         assertEquals("REMOTE_IMAGE_REPOSITORY_READONLY", imageRepo.code());
         assertBilingualAndClean(imageRepo, "image repository");
 
+        var patScope = ErrorTranslator.translate(
+                "HTTP 403 调用失败 (GitHub): {\"message\":\"Resource not accessible by personal access token\","
+                        + "\"documentation_url\":\"https://docs.github.com/rest/actions/workflows#create-a-workflow-dispatch-event\",\"status\":\"403\"}");
+        assertEquals("PAT_SCOPE_INSUFFICIENT", patScope.code());
+        assertBilingualAndClean(patScope, "Resource not accessible by personal access token");
+        assertTrue(patScope.suggestedAction().contains("Actions"));
+        assertTrue(patScope.suggestedAction().contains("workflow"));
+
         var ansiStripped = ErrorTranslator.translate("\u001B[31mSome raw error\u001B[0m");
         assertFalse(ansiStripped.plainExplanation().contains("\u001B"));
         assertFalse(ansiStripped.plainExplanation().contains("[31m"));
