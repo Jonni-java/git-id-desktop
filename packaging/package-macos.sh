@@ -17,8 +17,13 @@ if [[ -z "${JAVA_HOME:-}" ]]; then
 fi
 
 JPACKAGE_BIN="$JAVA_HOME/bin/jpackage"
+JLINK_BIN="$JAVA_HOME/bin/jlink"
 if [[ ! -x "$JPACKAGE_BIN" ]]; then
   echo "ERROR: jpackage not found at $JPACKAGE_BIN" >&2
+  exit 1
+fi
+if [[ ! -x "$JLINK_BIN" ]]; then
+  echo "ERROR: jlink not found at $JLINK_BIN" >&2
   exit 1
 fi
 
@@ -52,15 +57,28 @@ else
   ARCH_KEY="x64"
 fi
 
-# Stage outside Desktop with xattrs stripped so macOS codesign succeeds cleanly.
+# Stage outside Desktop with trimmed runtime & xattrs stripped so macOS codesign succeeds cleanly.
 STAGE_ROOT="$(mktemp -d /tmp/gitid-jpackage-XXXXXX)"
 trap 'rm -rf "$STAGE_ROOT"' EXIT
 STAGE_INPUT="$STAGE_ROOT/input"
+STAGE_RUNTIME="$STAGE_ROOT/runtime"
 STAGE_OUT="$STAGE_ROOT/out"
 STAGE_TEMP="$STAGE_ROOT/temp"
 mkdir -p "$STAGE_INPUT" "$STAGE_OUT" "$STAGE_TEMP"
 cp -R "$INPUT_DIR/"* "$STAGE_INPUT/"
-xattr -cr "$STAGE_ROOT" || true
+
+python3 "$SCRIPT_DIR/trim-native-jars.py" "$STAGE_INPUT" "mac-${ARCH_KEY}"
+
+JLINK_MODULES="java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.scripting,java.security.jgss,java.sql,java.xml,jdk.charsets,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.jfr,jdk.unsupported,jdk.zipfs"
+"$JLINK_BIN" \
+  --add-modules "$JLINK_MODULES" \
+  --strip-debug \
+  --no-header-files \
+  --no-man-pages \
+  --compress=zip-6 \
+  --output "$STAGE_RUNTIME"
+
+xattr -cr "$STAGE_ROOT" 2>/dev/null || true
 
 ICON_FILE="$PROJECT_ROOT/packaging/icons/gitid.icns"
 JPACKAGE_ARGS=(
@@ -70,6 +88,7 @@ JPACKAGE_ARGS=(
   --vendor "Suncall"
   --description "GitID Desktop - Multi-Identity Isolation & Distribution"
   --input "$STAGE_INPUT"
+  --runtime-image "$STAGE_RUNTIME"
   --main-jar "$MAIN_JAR"
   --main-class "com.suncall.gitid.ui.GitIdLauncher"
   --temp "$STAGE_TEMP"

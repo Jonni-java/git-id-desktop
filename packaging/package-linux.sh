@@ -18,8 +18,13 @@ if [[ -z "${JAVA_HOME:-}" ]]; then
 fi
 
 JPACKAGE_BIN="$JAVA_HOME/bin/jpackage"
+JLINK_BIN="$JAVA_HOME/bin/jlink"
 if [[ ! -x "$JPACKAGE_BIN" ]]; then
   echo "ERROR: jpackage not found at $JPACKAGE_BIN" >&2
+  exit 1
+fi
+if [[ ! -x "$JLINK_BIN" ]]; then
+  echo "ERROR: jlink not found at $JLINK_BIN" >&2
   exit 1
 fi
 
@@ -48,6 +53,31 @@ MAIN_JAR="$(basename "$MAIN_JAR_PATH")"
 
 mkdir -p "$DIST_DIR"
 
+ARCH_RAW="$(uname -m)"
+if [[ "$ARCH_RAW" == "arm64" || "$ARCH_RAW" == "aarch64" ]]; then
+  ARCH_KEY="arm64"
+else
+  ARCH_KEY="x64"
+fi
+
+STAGE_ROOT="$(mktemp -d /tmp/gitid-linux-stage-XXXXXX)"
+trap 'rm -rf "$STAGE_ROOT"' EXIT
+STAGE_INPUT="$STAGE_ROOT/input"
+STAGE_RUNTIME="$STAGE_ROOT/runtime"
+mkdir -p "$STAGE_INPUT"
+cp -R "$INPUT_DIR/"* "$STAGE_INPUT/"
+
+python3 "$SCRIPT_DIR/trim-native-jars.py" "$STAGE_INPUT" "linux-${ARCH_KEY}"
+
+JLINK_MODULES="java.base,java.desktop,java.logging,java.management,java.naming,java.net.http,java.scripting,java.security.jgss,java.sql,java.xml,jdk.charsets,jdk.crypto.ec,jdk.crypto.cryptoki,jdk.jfr,jdk.unsupported,jdk.zipfs"
+"$JLINK_BIN" \
+  --add-modules "$JLINK_MODULES" \
+  --strip-debug \
+  --no-header-files \
+  --no-man-pages \
+  --compress=zip-6 \
+  --output "$STAGE_RUNTIME"
+
 ICON_FILE="$PROJECT_ROOT/packaging/icons/gitid-512.png"
 JPACKAGE_ARGS=(
   --type "$PKG_TYPE"
@@ -55,7 +85,8 @@ JPACKAGE_ARGS=(
   --app-version "$APP_VERSION"
   --vendor "Suncall"
   --description "GitID Desktop - Multi-Identity Isolation & Distribution"
-  --input "$INPUT_DIR"
+  --input "$STAGE_INPUT"
+  --runtime-image "$STAGE_RUNTIME"
   --main-jar "$MAIN_JAR"
   --main-class "com.suncall.gitid.ui.GitIdLauncher"
   --dest "$DIST_DIR"
