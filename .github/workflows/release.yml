@@ -1,0 +1,191 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 1.0.0)'
+        required: true
+        type: string
+      min_supported_version:
+        description: 'Minimum supported version for force update (optional)'
+        required: false
+        default: ''
+        type: string
+      force_update_versions:
+        description: 'Comma-separated legacy versions to force update (optional)'
+        required: false
+        default: ''
+        type: string
+      changelog:
+        description: 'Changelog items separated by |'
+        required: false
+        default: '常规功能优化与安全加固'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VER="${{ inputs.version }}"
+            TAG="v${VER#v}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VER="${TAG#v}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+  build-macos-arm64:
+    needs: resolve-meta
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build macOS Apple Silicon DMG
+        env:
+          APP_VERSION: ${{ needs.resolve-meta.outputs.version }}
+          DIST_DIR: ${{ github.workspace }}/dist
+          GITID_UPDATE_GITEE: ${{ vars.GITID_UPDATE_GITEE }}
+          GITID_UPDATE_GITHUB: ${{ vars.GITID_UPDATE_GITHUB || github.repository }}
+        run: bash packaging/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-mac-arm64
+          path: dist/*.dmg
+
+  build-macos-x64:
+    needs: resolve-meta
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build macOS Intel x64 DMG
+        env:
+          APP_VERSION: ${{ needs.resolve-meta.outputs.version }}
+          DIST_DIR: ${{ github.workspace }}/dist
+          GITID_UPDATE_GITEE: ${{ vars.GITID_UPDATE_GITEE }}
+          GITID_UPDATE_GITHUB: ${{ vars.GITID_UPDATE_GITHUB || github.repository }}
+        run: bash packaging/package-macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-mac-x64
+          path: dist/*.dmg
+
+  build-windows-x64:
+    needs: resolve-meta
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command "ISCC.exe" -ErrorAction SilentlyContinue)) {
+            $innoDir = "C:\Program Files (x86)\Inno Setup 6"
+            if (-not (Test-Path (Join-Path $innoDir "ISCC.exe"))) {
+              choco install -y innosetup
+            }
+            if (Test-Path $innoDir) {
+              $innoDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+      - name: Build Windows Setup EXE
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ needs.resolve-meta.outputs.version }}
+          DIST_DIR: ${{ github.workspace }}\dist
+          GITID_UPDATE_GITEE: ${{ vars.GITID_UPDATE_GITEE }}
+          GITID_UPDATE_GITHUB: ${{ vars.GITID_UPDATE_GITHUB || github.repository }}
+        run: powershell -ExecutionPolicy Bypass -File packaging/package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-win-x64
+          path: dist/*.exe
+
+  build-linux-x64:
+    needs: resolve-meta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Build Linux DEB
+        env:
+          APP_VERSION: ${{ needs.resolve-meta.outputs.version }}
+          DIST_DIR: ${{ github.workspace }}/dist
+          GITID_UPDATE_GITEE: ${{ vars.GITID_UPDATE_GITEE }}
+          GITID_UPDATE_GITHUB: ${{ vars.GITID_UPDATE_GITHUB || github.repository }}
+        run: bash packaging/package-linux.sh deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pkg-linux-x64
+          path: dist/*.deb
+
+  publish-release:
+    needs: [ resolve-meta, build-macos-arm64, build-macos-x64, build-windows-x64, build-linux-x64 ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Assemble release assets & update-manifest.json
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp artifacts/pkg-*/* release-assets/
+          MAC_ARM64="$(ls release-assets/*mac-arm64.dmg | head -n 1)"
+          MAC_X64="$(ls release-assets/*mac-x64.dmg | head -n 1)"
+          WIN_X64="$(ls release-assets/*.exe | head -n 1)"
+          LINUX_X64="$(ls release-assets/*.deb | head -n 1)"
+          bash packaging/generate-update-manifest.sh \
+            --version "${{ needs.resolve-meta.outputs.version }}" \
+            --min-version "${{ inputs.min_supported_version || '' }}" \
+            --force-versions "${{ inputs.force_update_versions || '' }}" \
+            --gitee-repo "${{ vars.GITID_UPDATE_GITEE }}" \
+            --github-repo "${{ vars.GITID_UPDATE_GITHUB || github.repository }}" \
+            --changelog "${{ inputs.changelog || '多平台打包正式发布' }}" \
+            --mac-arm64 "$MAC_ARM64" \
+            --mac-x64 "$MAC_X64" \
+            --win-x64 "$WIN_X64" \
+            --linux-x64 "$LINUX_X64" \
+            --out release-assets/update-manifest.json
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve-meta.outputs.tag }}
+          name: GitID Desktop ${{ needs.resolve-meta.outputs.tag }}
+          generate_release_notes: true
+          files: release-assets/*

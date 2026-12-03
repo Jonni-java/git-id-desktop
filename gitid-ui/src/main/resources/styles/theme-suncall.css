@@ -1,0 +1,26 @@
+.root {
+    -app-bg: #FFFDF9;
+    -app-card: #FFFFFF;
+    -app-hover: #FFF2E6;
+    -app-glass: rgba(255, 253, 249, 0.90);
+    -app-glass-bright: rgba(24, 24, 27, 0.04);
+    -app-border: rgba(24, 24, 27, 0.08);
+    -app-border-strong: rgba(24, 24, 27, 0.14);
+    -app-input-border: rgba(24, 24, 27, 0.18);
+    -app-text: #141416;
+    -app-text-muted: #71717A;
+    -app-accent: #FF5E36;
+    -app-accent-bg: linear-gradient(from 0% 0% to 100% 100%, #FF5E36 0%, #FF8C42 52%, #FF6B8B 100%);
+    -app-accent-soft: rgba(255, 94, 54, 0.13);
+    -app-accent-border: rgba(255, 94, 54, 0.42);
+    -app-accent-text: #FFFFFF;
+    -app-ambient-1: rgba(255, 118, 67, 0.22);
+    -app-ambient-2: rgba(255, 179, 71, 0.20);
+    -app-scrim: rgba(15, 23, 42, 0.36);
+    -app-success: #16A34A;
+    -app-success-soft: rgba(34, 197, 94, 0.15);
+    -app-warning: #D97706;
+    -app-warning-soft: rgba(245, 158, 11, 0.15);
+    -app-danger: #EF4444;
+    -app-danger-soft: rgba(239, 68, 68, 0.15);
+}
