@@ -5,6 +5,7 @@ import com.suncall.gitid.core.model.PlatformType;
 
 import java.io.IOException;
 import java.net.http.HttpClient;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -119,6 +120,60 @@ public final class GiteePlatformClient extends AbstractHttpPlatformClient {
             return repo.webBaseUrl() + "/" + repo.fullPath() + suffix;
         }
         return repo.webBaseUrl() + "/" + repo.fullPath() + suffix + "/" + number;
+    }
+
+    @Override
+    public PlatformModels.PlatformFetchOutcome<PlatformModels.CreatedRelease> createOrGetRelease(
+            RepoCoordinate repo, PlatformModels.ReleaseRequest request, char[] token) {
+        String webUrl = buildReleaseWebUrl(repo, request.tagName());
+        String base = trimBase(repo, null);
+        String repoPath = encodeRepoPath(repo);
+        Map<String, String> headers = authHeaders(token);
+        try {
+            try {
+                JsonNode existing = sendJson("GET",
+                        base + "/repos/" + repoPath + "/releases/tags/" + encodePathSegment(request.tagName()),
+                        headers, null);
+                if (!text(existing, "id").isBlank()) {
+                    return PlatformModels.PlatformFetchOutcome.ok(
+                            parseCreatedRelease(existing, request.tagName(), request.title(), webUrl, true));
+                }
+            } catch (PlatformHttpException ex) {
+                if (ex.statusCode() != 404) {
+                    throw ex;
+                }
+            }
+            JsonNode created = sendJson("POST",
+                    base + "/repos/" + repoPath + "/releases",
+                    headers,
+                    buildStandardReleasePayload(request, "main"));
+            return PlatformModels.PlatformFetchOutcome.ok(
+                    parseCreatedRelease(created, request.tagName(), request.title(), webUrl, false));
+        } catch (Exception e) {
+            return PlatformModels.PlatformFetchOutcome.degraded(null, e.getMessage(), webUrl);
+        }
+    }
+
+    @Override
+    public PlatformModels.PlatformFetchOutcome<PlatformModels.UploadedReleaseAsset> uploadReleaseAsset(
+            RepoCoordinate repo, PlatformModels.CreatedRelease release, Path file, char[] token) {
+        String webUrl = buildReleaseWebUrl(repo, release.tagName());
+        String fileName = file.getFileName().toString();
+        long size = safeFileSize(file);
+        String url = trimBase(repo, null) + "/repos/" + encodeRepoPath(repo)
+                + "/releases/" + encodePathSegment(release.id()) + "/attach_files";
+        try {
+            JsonNode res = sendMultipartFileUpload(url, authHeaders(token), "file", file, Map.of());
+            String dl = text(res, "browser_download_url", "download_url", "url");
+            if (dl.isBlank()) {
+                dl = repo.webBaseUrl() + "/" + repo.fullPath() + "/releases/download/"
+                        + encodePathSegment(release.tagName()) + "/" + encodePathSegment(fileName);
+            }
+            return PlatformModels.PlatformFetchOutcome.ok(
+                    new PlatformModels.UploadedReleaseAsset(fileName, dl, size));
+        } catch (Exception e) {
+            return PlatformModels.PlatformFetchOutcome.degraded(null, e.getMessage(), webUrl);
+        }
     }
 
     private static Map<String, String> authHeaders(char[] token) {

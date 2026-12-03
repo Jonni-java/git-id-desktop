@@ -5,7 +5,9 @@ import com.suncall.gitid.core.model.PlatformType;
 
 import java.io.IOException;
 import java.net.http.HttpClient;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -171,6 +173,74 @@ public final class GitLabPlatformClient extends AbstractHttpPlatformClient {
             return repo.webBaseUrl() + "/" + repo.fullPath() + suffix;
         }
         return repo.webBaseUrl() + "/" + repo.fullPath() + suffix + "/" + number;
+    }
+
+    @Override
+    public String buildReleaseWebUrl(RepoCoordinate repo, String tagName) {
+        String base = repo.webBaseUrl() + "/" + repo.fullPath() + "/-/releases";
+        if (tagName != null && !tagName.isBlank()) {
+            return base + "/" + tagName.trim();
+        }
+        return base;
+    }
+
+    @Override
+    public PlatformModels.PlatformFetchOutcome<PlatformModels.CreatedRelease> createOrGetRelease(
+            RepoCoordinate repo, PlatformModels.ReleaseRequest request, char[] token) {
+        String webUrl = buildReleaseWebUrl(repo, request.tagName());
+        String base = trimBase(repo, null);
+        String proj = projectId(repo);
+        Map<String, String> headers = authHeaders(token);
+        try {
+            try {
+                JsonNode existing = sendJson("GET",
+                        base + "/projects/" + proj + "/releases/" + encodePathSegment(request.tagName()),
+                        headers, null);
+                if (!text(existing, "tag_name").isBlank()) {
+                    return PlatformModels.PlatformFetchOutcome.ok(new PlatformModels.CreatedRelease(
+                            text(existing, "tag_name"),
+                            text(existing, "tag_name"),
+                            text(existing, "name", "tag_name"),
+                            webUrl,
+                            "",
+                            true));
+                }
+            } catch (PlatformHttpException ex) {
+                if (ex.statusCode() != 404) {
+                    throw ex;
+                }
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("tag_name", request.tagName());
+            payload.put("name", (request.title() == null || request.title().isBlank()) ? request.tagName() : request.title().trim());
+            payload.put("description", request.body() == null ? "" : request.body());
+            if (request.targetCommitish() != null && !request.targetCommitish().isBlank()) {
+                payload.put("ref", request.targetCommitish().trim());
+            }
+            JsonNode created = sendJson("POST", base + "/projects/" + proj + "/releases", headers, payload);
+            String tag = text(created, "tag_name");
+            if (tag.isBlank()) {
+                tag = request.tagName();
+            }
+            return PlatformModels.PlatformFetchOutcome.ok(new PlatformModels.CreatedRelease(
+                    tag,
+                    tag,
+                    text(created, "name", "tag_name"),
+                    webUrl,
+                    "",
+                    false));
+        } catch (Exception e) {
+            return PlatformModels.PlatformFetchOutcome.degraded(null, e.getMessage(), webUrl);
+        }
+    }
+
+    @Override
+    public PlatformModels.PlatformFetchOutcome<PlatformModels.UploadedReleaseAsset> uploadReleaseAsset(
+            RepoCoordinate repo, PlatformModels.CreatedRelease release, Path file, char[] token) {
+        return PlatformModels.PlatformFetchOutcome.degraded(
+                null,
+                "GitLab 发行版附件建议通过网页或 Package Registry 挂载",
+                buildReleaseWebUrl(repo, release == null ? "" : release.tagName()));
     }
 
     private static String projectId(RepoCoordinate repo) {

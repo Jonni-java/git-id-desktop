@@ -157,6 +157,71 @@ public final class GitCliAdapter {
         return runGit(repoDir, List.of("push", remoteName, branch), sshEnv(customSshConfig));
     }
 
+    public List<String> listLocalTags(Path repoDir) throws IOException {
+        CommandResult res = runGit(repoDir, List.of("tag", "--sort=-creatordate"));
+        if (!res.isSuccess() || res.stdout().isBlank()) {
+            return List.of();
+        }
+        List<String> tags = new ArrayList<>();
+        for (String line : res.stdout().split("\\R")) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty()) {
+                tags.add(trimmed);
+            }
+        }
+        return tags;
+    }
+
+    public boolean tagExists(Path repoDir, String tagName) throws IOException {
+        if (tagName == null || tagName.isBlank()) {
+            return false;
+        }
+        CommandResult res = runGit(repoDir, List.of("rev-parse", "-q", "--verify", "refs/tags/" + tagName.trim()));
+        return res.isSuccess();
+    }
+
+    public CommandResult createAnnotatedTag(Path repoDir, String tagName, String message) throws IOException {
+        String msg = (message == null || message.isBlank()) ? tagName : message;
+        return runGit(repoDir, List.of("tag", "-a", tagName.trim(), "-m", msg));
+    }
+
+    public CommandResult pushTag(Path repoDir, String remoteName, String tagName, Path customSshConfig) throws IOException {
+        return runGit(repoDir, List.of("push", remoteName, "refs/tags/" + tagName.trim()), sshEnv(customSshConfig));
+    }
+
+    public CommandResult stageAndCommitFiles(Path repoDir, List<String> relativePaths, String message) throws IOException {
+        if (relativePaths == null || relativePaths.isEmpty()) {
+            throw new IllegalArgumentException("需要提交的文件路径列表不能为空");
+        }
+        List<String> addArgs = new ArrayList<>();
+        addArgs.add("add");
+        addArgs.add("--");
+        addArgs.addAll(relativePaths);
+        CommandResult addRes = runGit(repoDir, addArgs);
+        if (!addRes.isSuccess()) {
+            return addRes;
+        }
+
+        List<String> diffArgs = new ArrayList<>();
+        diffArgs.add("diff");
+        diffArgs.add("--cached");
+        diffArgs.add("--quiet");
+        diffArgs.add("--");
+        diffArgs.addAll(relativePaths);
+        CommandResult diffRes = runGit(repoDir, diffArgs);
+        if (diffRes.isSuccess()) {
+            return new CommandResult(0, "nothing to commit", "");
+        }
+
+        List<String> commitArgs = new ArrayList<>();
+        commitArgs.add("commit");
+        commitArgs.add("-m");
+        commitArgs.add(message);
+        commitArgs.add("--");
+        commitArgs.addAll(relativePaths);
+        return runGit(repoDir, commitArgs);
+    }
+
     public Optional<String> getObjectFormat(Path repoDir) throws IOException {
         CommandResult res = runGit(repoDir, List.of("rev-parse", "--show-object-format"));
         if (!res.isSuccess()) {

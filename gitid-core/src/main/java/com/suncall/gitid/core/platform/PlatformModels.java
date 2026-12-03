@@ -42,6 +42,32 @@ public final class PlatformModels {
     ) {
     }
 
+    public record ReleaseRequest(
+            String tagName,
+            String targetCommitish,
+            String title,
+            String body,
+            boolean prerelease
+    ) {
+    }
+
+    public record CreatedRelease(
+            String id,
+            String tagName,
+            String title,
+            String htmlUrl,
+            String uploadUrl,
+            boolean reusedExisting
+    ) {
+    }
+
+    public record UploadedReleaseAsset(
+            String name,
+            String downloadUrl,
+            long sizeBytes
+    ) {
+    }
+
     public record PlatformFetchOutcome<T>(
             boolean degraded,
             T data,

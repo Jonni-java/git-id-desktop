@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.suncall.gitid.core.security.SecretRedactor;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.ProxySelector;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -12,10 +14,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Shared HTTP + JSON transport helper with redaction and uniform error handling for platform adapters.
@@ -23,6 +29,7 @@ import java.util.Map;
 public abstract class AbstractHttpPlatformClient implements PlatformClient {
 
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration UPLOAD_TIMEOUT = Duration.ofMinutes(10);
 
     protected final HttpClient httpClient;
     protected final ObjectMapper mapper;
@@ -45,9 +52,74 @@ public abstract class AbstractHttpPlatformClient implements PlatformClient {
             String url,
             Map<String, String> headers,
             Object requestBody) throws IOException {
+        HttpRequest.Builder builder = baseRequestBuilder(url, REQUEST_TIMEOUT, headers);
+        if (requestBody != null) {
+            String json = mapper.writeValueAsString(requestBody);
+            builder.header("Content-Type", "application/json; charset=utf-8");
+            builder.method(method, HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+        } else {
+            builder.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        return executeJsonRequest(builder.build());
+    }
+
+    protected JsonNode sendBinaryUpload(
+            String url,
+            Map<String, String> headers,
+            Path file,
+            String contentType) throws IOException {
+        String effectiveContentType = (contentType == null || contentType.isBlank())
+                ? "application/octet-stream"
+                : contentType.trim();
+        HttpRequest.Builder builder = baseRequestBuilder(url, UPLOAD_TIMEOUT, headers)
+                .header("Content-Type", effectiveContentType)
+                .POST(HttpRequest.BodyPublishers.ofFile(file));
+        return executeJsonRequest(builder.build());
+    }
+
+    protected JsonNode sendMultipartFileUpload(
+            String url,
+            Map<String, String> headers,
+            String fileFieldName,
+            Path file,
+            Map<String, String> extraFormFields) throws IOException {
+        String boundary = "----GitIDBoundary" + UUID.randomUUID().toString().replace("-", "");
+        String safeFileName = sanitizeHeaderValue(file.getFileName().toString());
+        String safeFieldName = sanitizeHeaderValue(fileFieldName);
+        Path bodyFile = Files.createTempFile("gitid-multipart-", ".tmp");
+        try {
+            try (OutputStream out = Files.newOutputStream(bodyFile)) {
+                if (extraFormFields != null) {
+                    for (Map.Entry<String, String> entry : extraFormFields.entrySet()) {
+                        String partHeader = "--" + boundary + "\r\n"
+                                + "Content-Disposition: form-data; name=\"" + sanitizeHeaderValue(entry.getKey()) + "\"\r\n\r\n"
+                                + (entry.getValue() == null ? "" : entry.getValue()) + "\r\n";
+                        out.write(partHeader.getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+                String fileHeader = "--" + boundary + "\r\n"
+                        + "Content-Disposition: form-data; name=\"" + safeFieldName + "\"; filename=\"" + safeFileName + "\"\r\n"
+                        + "Content-Type: application/octet-stream\r\n\r\n";
+                out.write(fileHeader.getBytes(StandardCharsets.UTF_8));
+                try (InputStream in = Files.newInputStream(file)) {
+                    in.transferTo(out);
+                }
+                String footer = "\r\n--" + boundary + "--\r\n";
+                out.write(footer.getBytes(StandardCharsets.UTF_8));
+            }
+            HttpRequest.Builder builder = baseRequestBuilder(url, UPLOAD_TIMEOUT, headers)
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofFile(bodyFile));
+            return executeJsonRequest(builder.build());
+        } finally {
+            Files.deleteIfExists(bodyFile);
+        }
+    }
+
+    private HttpRequest.Builder baseRequestBuilder(String url, Duration timeout, Map<String, String> headers) {
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(url))
-                .timeout(REQUEST_TIMEOUT)
+                .timeout(timeout)
                 .header("Accept", "application/json")
                 .header("User-Agent", "GitID-Desktop/1.0");
         if (headers != null) {
@@ -57,18 +129,12 @@ public abstract class AbstractHttpPlatformClient implements PlatformClient {
                 }
             });
         }
-        if (requestBody != null) {
-            String json = mapper.writeValueAsString(requestBody);
-            builder.header("Content-Type", "application/json; charset=utf-8");
-            builder.method(method, HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
-        } else if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)) {
-            builder.method(method, HttpRequest.BodyPublishers.noBody());
-        } else {
-            builder.method(method, HttpRequest.BodyPublishers.noBody());
-        }
+        return builder;
+    }
 
+    private JsonNode executeJsonRequest(HttpRequest request) throws IOException {
         try {
-            HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int code = response.statusCode();
             if (code < 200 || code >= 300) {
                 throw new PlatformHttpException(code, SecretRedactor.redact(
@@ -86,6 +152,13 @@ public abstract class AbstractHttpPlatformClient implements PlatformClient {
         } catch (Exception e) {
             throw new IOException("调用 " + platform().displayName() + " API 失败: " + SecretRedactor.redactThrowable(e), e);
         }
+    }
+
+    private static String sanitizeHeaderValue(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("\r", "").replace("\n", "").replace("\"", "_");
     }
 
     protected static String encodePathSegment(String value) {
@@ -220,6 +293,56 @@ public abstract class AbstractHttpPlatformClient implements PlatformClient {
 
     protected static String extractUserLogin(JsonNode userNode) {
         return text(userNode, "login", "username", "name");
+    }
+
+    protected static Map<String, Object> buildStandardReleasePayload(
+            PlatformModels.ReleaseRequest request, String defaultTargetCommitish) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("tag_name", request.tagName());
+        String commitish = (request.targetCommitish() != null && !request.targetCommitish().isBlank())
+                ? request.targetCommitish().trim()
+                : defaultTargetCommitish;
+        if (commitish != null && !commitish.isBlank()) {
+            payload.put("target_commitish", commitish);
+        }
+        String title = (request.title() != null && !request.title().isBlank())
+                ? request.title().trim()
+                : request.tagName();
+        payload.put("name", title);
+        payload.put("body", request.body() == null ? "" : request.body());
+        payload.put("prerelease", request.prerelease());
+        return payload;
+    }
+
+    protected static PlatformModels.CreatedRelease parseCreatedRelease(
+            JsonNode node,
+            String fallbackTag,
+            String fallbackTitle,
+            String fallbackHtmlUrl,
+            boolean reusedExisting) {
+        String id = text(node, "id");
+        String tag = text(node, "tag_name");
+        if (tag.isBlank()) {
+            tag = fallbackTag;
+        }
+        String title = text(node, "name");
+        if (title.isBlank()) {
+            title = fallbackTitle;
+        }
+        String htmlUrl = text(node, "html_url", "web_url");
+        if (htmlUrl.isBlank()) {
+            htmlUrl = fallbackHtmlUrl;
+        }
+        String uploadUrl = text(node, "upload_url");
+        return new PlatformModels.CreatedRelease(id, tag, title, htmlUrl, uploadUrl, reusedExisting);
+    }
+
+    protected static long safeFileSize(Path file) {
+        try {
+            return Files.size(file);
+        } catch (IOException e) {
+            return 0L;
+        }
     }
 
     private static String abbreviate(String body) {
